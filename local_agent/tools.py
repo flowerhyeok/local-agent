@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -423,6 +424,64 @@ def _truncate_text(text: str, max_chars: int = MAX_CMD_OUTPUT_CHARS) -> str:
     return f"{text[:head]}\n... [{omitted} chars omitted] ...\n{text[-tail:]}"
 
 
+
+def _format_search_matches(lines: list[str], limit: int = 80) -> str:
+    if not lines:
+        return "(일치 항목 없음)"
+    clipped = lines[:limit]
+    out = "\n".join(clipped)
+    if len(lines) > limit:
+        out += f"\n... ({len(lines) - limit}줄 생략)"
+    return out
+
+
+def _run_rg_search(pattern: str, root: Path, target: Path) -> str | None:
+    rg = shutil.which("rg")
+    if not rg:
+        return None
+    rel_target = "." if target == root else str(target.relative_to(root))
+    try:
+        proc = subprocess.run(
+            [rg, "-n", "--no-heading", "--smart-case", "--max-count", "200", pattern, rel_target],
+            cwd=root,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode == 0:
+        lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+        return _format_search_matches(lines)
+    if proc.returncode == 1:
+        return "(일치 항목 없음)"
+    return None
+
+
+def _run_git_grep_search(pattern: str, root: Path, target: Path) -> str | None:
+    git = shutil.which("git")
+    if not git or not (root / ".git").exists():
+        return None
+    rel_target = "." if target == root else str(target.relative_to(root))
+    try:
+        proc = subprocess.run(
+            [git, "grep", "-n", "-I", "--", pattern, rel_target],
+            cwd=root,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode == 0:
+        lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+        return _format_search_matches(lines)
+    if proc.returncode == 1:
+        return "(일치 항목 없음)"
+    return None
+
 class ToolRunner:
     """Executes tool calls safely inside a workspace root."""
 
@@ -536,42 +595,33 @@ class ToolRunner:
     def search_text(self, pattern: str, path: str = ".") -> str:
         target = self._resolve_path(path)
         if not target.exists():
-            return f"Error: Path not found: {path}"
-
+            return f"오류: 경로가 존재하지 않습니다: {path}"
+        rg_out = _run_rg_search(pattern, self.workspace_root, target)
+        if rg_out is not None:
+            return rg_out
+        git_out = _run_git_grep_search(pattern, self.workspace_root, target)
+        if git_out is not None:
+            return git_out
         try:
             regex = re.compile(pattern)
-        except re.error:
-            regex = re.compile(re.escape(pattern))
-
-        files_to_scan: list[Path] = []
-        if target.is_file():
-            files_to_scan.append(target)
-        else:
-            for root, dirs, files in os.walk(target):
-                dirs[:] = sorted(d for d in dirs if d not in IGNORE_DIRS)
-                for f in sorted(files):
-                    if f == ".DS_Store":
-                        continue
-                    files_to_scan.append(Path(root) / f)
-
+        except re.error as exc:
+            return f"오류: 잘못된 정규식: {exc}"
         matches: list[str] = []
-        for file_path in files_to_scan:
-            try:
-                if file_path.stat().st_size > 512_000:
-                    continue
-                text = file_path.read_text(encoding="utf-8")
-            except (UnicodeDecodeError, OSError):
+        files = [target] if target.is_file() else sorted(p for p in target.rglob("*") if p.is_file())
+        for file_path in files:
+            rel = str(file_path.relative_to(self.workspace_root))
+            if rel.startswith((".git/", ".local_agent/", "__pycache__/")):
                 continue
-
-            rel = self._rel_str(file_path)
-            for idx, line in enumerate(text.splitlines(), start=1):
+            try:
+                content = file_path.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            for lineno, line in enumerate(content.splitlines(), start=1):
                 if regex.search(line):
-                    matches.append(f"{rel}:{idx}: {line[:200]}")
-                    if len(matches) >= MAX_SEARCH_MATCHES:
-                        matches.append(f"... (capped at {MAX_SEARCH_MATCHES} matches)")
-                        return "\n".join(matches)
-
-        return "\n".join(matches) if matches else "No matches found."
+                    matches.append(f"{rel}:{lineno}:{line.strip()}")
+                    if len(matches) >= 80:
+                        return _format_search_matches(matches)
+        return _format_search_matches(matches)
 
     def read_file(self, path: str, start_line: int = 1, end_line: int | None = None) -> str:
         target = self._resolve_path(path)
