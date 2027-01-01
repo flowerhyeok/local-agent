@@ -100,6 +100,8 @@ class ToolRunnerTests(unittest.TestCase):
             ):
                 out = runner.ruff_check(".")
                 self.assertEqual(out, "All checks passed!")
+                dispatched = runner.dispatch("ruff_check", {"path": "."})
+                self.assertEqual(dispatched, "All checks passed!")
                 cmd = run_mock.call_args[0][0]
                 self.assertEqual(cmd[:2], ["/usr/bin/ruff", "check"])
                 self.assertNotIn("--fix", cmd)

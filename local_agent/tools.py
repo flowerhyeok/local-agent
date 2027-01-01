@@ -563,6 +563,7 @@ class ToolRunner:
             "save_obsidian_note": self.save_obsidian_note,
             "create_anki_cards": self.create_anki_cards,
             "generate_image": self.generate_image,
+            "ruff_check": self.ruff_check,
         }
         handler = handlers.get(name)
         if handler is None:
