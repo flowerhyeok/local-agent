@@ -80,7 +80,45 @@ def record_agent_state_change(work_dir: Path | None, tool_name: str, args: dict[
     state_file.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def trim_history(messages: list[dict[str, Any]], max_messages: int = MAX_HISTORY_MESSAGES) -> list[dict[str, Any]]:
+
+def _build_state_summary(workspace_root: Path | None) -> str:
+    """Summarize recent file edits from .local_agent/state.json for long sessions."""
+    if workspace_root is None:
+        return ""
+    state_file = workspace_root / ".local_agent" / "state.json"
+    if not state_file.is_file():
+        return ""
+    try:
+        data = json.loads(state_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    raw_entries = data.get("files") or data.get("changes") or data.get("history") or []
+    paths: list[str] = []
+    if isinstance(raw_entries, dict):
+        paths = [str(k) for k in raw_entries][-8:]
+    elif isinstance(raw_entries, list):
+        for item in reversed(raw_entries):
+            if isinstance(item, str) and item not in paths:
+                paths.append(item)
+            elif isinstance(item, dict):
+                path_val = item.get("path") or item.get("file")
+                if path_val and str(path_val) not in paths:
+                    paths.append(str(path_val))
+            if len(paths) >= 8:
+                break
+        paths.reverse()
+    if not paths:
+        return ""
+    return "[상태 요약 · 최근 수정 파일] " + ", ".join(paths)
+
+def trim_history(
+    messages: list[dict[str, Any]],
+    max_messages: int = MAX_HISTORY_MESSAGES,
+    workspace_root: Path | None = None,
+    keep_recent_tools: int = 6,
+) -> list[dict[str, Any]]:
     """Keep system prompt + recent messages, and compact older tool outputs to save 8GB RAM."""
     if not messages:
         return messages
@@ -94,7 +132,7 @@ def trim_history(messages: list[dict[str, Any]], max_messages: int = MAX_HISTORY
             rest = rest[1:]
 
     compacted: list[dict[str, Any]] = [system]
-    keep_verbatim_from = max(0, len(rest) - 6)
+    keep_verbatim_from = max(0, len(rest) - keep_recent_tools)
     for idx, msg in enumerate(rest):
         if idx < keep_verbatim_from and msg.get("role") == "tool":
             content = msg.get("content", "")
@@ -185,7 +223,7 @@ class CodingAgent:
 
     def run_turn(self, user_input: str) -> str:
         self.messages.append({"role": "user", "content": user_input})
-        self.messages = trim_history(self.messages)
+        self.messages = trim_history(self.messages, workspace_root=self.workspace_root)
 
         final_text = ""
         api_think = self.think
@@ -287,7 +325,7 @@ class CodingAgent:
                         "content": result,
                     }
                 )
-            self.messages = trim_history(self.messages)
+            self.messages = trim_history(self.messages, workspace_root=self.workspace_root)
 
             if eff_rounds > 0 and round_idx == eff_rounds - 1:
                 warn(f"\n도구 호출 최대 횟수({eff_rounds}회)에 도달해 현재 턴을 마칩니다.")
