@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -139,3 +139,46 @@ def deduplicate_flashcards(
         )
 
     return kept, skipped
+
+
+@dataclass
+class EvidenceRef:
+    source: str
+    locator: str = ""
+    kind: str = "doc"
+    excerpt: str = ""
+
+
+@dataclass
+class GuardDecision:
+    status: str  # "allow" | "warn" | "block"
+    reasons: list[str] = field(default_factory=list)
+    normalized_tags: list[str] = field(default_factory=list)
+
+
+def evaluate_evidence(
+    evidences: list[EvidenceRef] | None,
+    *,
+    require_locator: bool = False,
+    tags: list[str] | None = None,
+) -> GuardDecision:
+    cleaned_tags = normalize_tags(tags or [])
+    items = [e for e in (evidences or []) if e and e.source and e.source.strip()]
+    if not items:
+        return GuardDecision(
+            status="block",
+            reasons=["missing_evidence_source"],
+            normalized_tags=cleaned_tags,
+        )
+
+    reasons: list[str] = []
+    if require_locator and any(not e.locator.strip() for e in items):
+        reasons.append("missing_evidence_locator")
+    if any(not e.excerpt.strip() for e in items):
+        reasons.append("missing_evidence_excerpt")
+
+    return GuardDecision(
+        status="warn" if reasons else "allow",
+        reasons=reasons,
+        normalized_tags=cleaned_tags,
+    )
