@@ -230,6 +230,23 @@ class AgentLoopTests(unittest.TestCase):
             fallback = trim_history(msgs, workspace_root=root)
             self.assertEqual(fallback[0]["content"], "sys")
 
+
+    def test_trim_history_40_rounds_respects_char_budget(self) -> None:
+        from local_agent import agent as agent_mod
+
+        msgs = [{"role": "system", "content": "sys"}]
+        for i in range(40):
+            msgs.append({"role": "user", "content": f"u{i} " + ("x" * 120)})
+            msgs.append({"role": "assistant", "content": f"a{i}"})
+            msgs.append({"role": "tool", "content": f"t{i} " + ("z" * 1500)})
+        original_first_tool = msgs[3]["content"]
+
+        trimmed = agent_mod.trim_history(msgs, max_messages=36, max_total_chars=6000)
+        self.assertLessEqual(len(trimmed), 38)
+        total_chars = sum(len(str(m.get("content", ""))) for m in trimmed)
+        self.assertLessEqual(total_chars, 6200)
+        self.assertEqual(msgs[3]["content"], original_first_tool)
+
     def test_agent_executes_tool_call_then_answers(self) -> None:
         agent = CodingAgent(workspace_root=self.root, auto_approve=True)
         fake_responses = [

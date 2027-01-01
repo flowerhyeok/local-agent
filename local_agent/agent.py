@@ -19,6 +19,7 @@ from .ui import BOLD, CYAN, DIM, GREEN, error, info, style, success, warn
 MAX_TOOL_ROUNDS = int(os.getenv("LOCAL_AGENT_MAX_TOOL_ROUNDS", "40"))  # <= 0 means unlimited
 MAX_HISTORY_MESSAGES = int(os.getenv("LOCAL_AGENT_MAX_HISTORY", "36"))
 MAX_OLD_TOOL_RESULT_CHARS = 500
+MAX_HISTORY_CHARS = int(os.getenv("LOCAL_AGENT_MAX_HISTORY_CHARS", "6000"))
 
 
 
@@ -118,6 +119,7 @@ def trim_history(
     max_messages: int = MAX_HISTORY_MESSAGES,
     workspace_root: Path | None = None,
     keep_recent_tools: int = 6,
+    max_total_chars: int = MAX_HISTORY_CHARS,
 ) -> list[dict[str, Any]]:
     """Keep system prompt + recent messages, and compact older tool outputs to save 8GB RAM."""
     if not messages:
@@ -149,6 +151,20 @@ def trim_history(
         if head.get("role") == "system" and "[상태 요약 · 최근 수정 파일]" not in str(head.get("content", "")):
             head["content"] = f"{head.get('content', '')}\n{summary}".strip()
             compacted = [head, *compacted[1:]]
+    total_chars = sum(len(str(m.get("content", ""))) for m in compacted)
+    if max_total_chars > 0 and total_chars > max_total_chars:
+        for i, msg in enumerate(compacted):
+            if total_chars <= max_total_chars:
+                break
+            if i == 0 or msg.get("role") != "tool":
+                continue
+            content = str(msg.get("content", ""))
+            if len(content) > 160:
+                reduced = content[:160] + "\n... [tool output trimmed for context budget]"
+                copied = dict(msg)
+                copied["content"] = reduced
+                compacted[i] = copied
+                total_chars -= len(content) - len(reduced)
     return compacted
 
 
