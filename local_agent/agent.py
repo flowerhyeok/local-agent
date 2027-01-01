@@ -213,9 +213,9 @@ class CodingAgent:
                 sys.stdout.write(style(chunk, DIM))
                 sys.stdout.flush()
 
-            def on_token(chunk: str) -> None:  # noqa: B023
+            def on_token(chunk: str) -> None:
                 nonlocal content_started
-                if thinking_started and not content_started:
+                if thinking_started and not content_started:  # noqa: B023
                     sys.stdout.write("\n\n")
                 elif not content_started:
                     sys.stdout.write("\n")
