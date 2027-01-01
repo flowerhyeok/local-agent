@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -412,6 +413,24 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "ruff_check",
+            "description": "Run read-only ruff lint check on a workspace path.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Relative workspace path to check (default: '.').",
+                    }
+                },
+                "required": [],
+            },
+        },
+    },
+
 ]
 
 
@@ -723,6 +742,33 @@ class ToolRunner:
 
         file_path.write_text(new_text, encoding="utf-8")
         return f"Successfully edited {rel}."
+
+    def ruff_check(self, path: str = ".") -> str:
+        target = self._resolve_path(path)
+        if not target.exists():
+            return f"Error: Path not found: {path}"
+        rel_target = "." if target == self.workspace_root else self._rel_str(target)
+
+        ruff_bin = shutil.which("ruff")
+        cmd = [ruff_bin, "check", rel_target] if ruff_bin else [sys.executable, "-m", "ruff", "check", rel_target]
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=self.workspace_root,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            return f"Error: ruff check failed to start: {exc}"
+
+        output = (proc.stdout or proc.stderr or "").strip()
+        if len(output) > 4000:
+            output = output[:4000] + "\n... (truncated)"
+        if proc.returncode == 0:
+            return output or "All checks passed!"
+        return f"ruff check exit {proc.returncode}:\n{output}"
 
     def run_command(self, command: str, timeout: int = 30) -> str:
         info(f"\n[명령 실행 제안] $ {command}")

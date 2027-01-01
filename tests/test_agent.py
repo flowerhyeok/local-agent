@@ -85,6 +85,25 @@ class ToolRunnerTests(unittest.TestCase):
                 out = runner.search_text("needle")
                 self.assertIn("src/mod.py:1:", out)
 
+
+    def test_ruff_check_read_only_and_missing_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runner = ToolRunner(root, auto_approve=True)
+
+            self.assertIn("Error: Path not found:", runner.ruff_check("does_not_exist"))
+
+            proc = mock.Mock(returncode=0, stdout="All checks passed!\n", stderr="")
+            with (
+                mock.patch("local_agent.tools.shutil.which", return_value="/usr/bin/ruff"),
+                mock.patch("local_agent.tools.subprocess.run", return_value=proc) as run_mock,
+            ):
+                out = runner.ruff_check(".")
+                self.assertEqual(out, "All checks passed!")
+                cmd = run_mock.call_args[0][0]
+                self.assertEqual(cmd[:2], ["/usr/bin/ruff", "check"])
+                self.assertNotIn("--fix", cmd)
+
     def test_read_edit_and_write(self) -> None:
         read_res = self.runner.read_file("src/app.py", start_line=1, end_line=2)
         self.assertIn("L1: def greet(name):", read_res)
@@ -296,6 +315,7 @@ class ExtendedToolsTests(unittest.TestCase):
             "create_anki_cards",
             "generate_image",
             "apply_patch",
+            "ruff_check",
         }
         self.assertEqual(names, expected)
 
