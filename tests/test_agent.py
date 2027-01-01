@@ -1,0 +1,359 @@
+"""Unit tests for local-agent tools and conversation loop."""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from local_agent.agent import CodingAgent, handle_slash_command, trim_history
+from local_agent.cli import parse_args
+from local_agent.client import strip_thinking_tags
+from local_agent.config import AgentConfig
+from local_agent.tools import TOOL_SCHEMAS, ToolRunner
+from local_agent.web_tools import extract_readable_text, parse_ddg_html_results
+
+
+class ToolRunnerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / "src").mkdir()
+        (self.root / "src" / "app.py").write_text(
+            "def greet(name):\n    return f'Hello, {name}'\n",
+            encoding="utf-8",
+        )
+        self.runner = ToolRunner(self.root, auto_approve=True)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_list_and_search(self) -> None:
+        listed = self.runner.list_files()
+        self.assertIn("src/", listed)
+        self.assertIn("src/app.py", listed)
+
+        found = self.runner.search_text("greet")
+        self.assertIn("src/app.py:1:", found)
+
+    def test_read_edit_and_write(self) -> None:
+        read_res = self.runner.read_file("src/app.py", start_line=1, end_line=2)
+        self.assertIn("L1: def greet(name):", read_res)
+
+        edit_res = self.runner.edit_file("src/app.py", "Hello", "Hi")
+        self.assertIn("Successfully edited", edit_res)
+        self.assertIn("Hi, {name}", (self.root / "src" / "app.py").read_text(encoding="utf-8"))
+
+        write_res = self.runner.write_file("notes/todo.txt", "line1\nline2\n")
+        self.assertIn("Successfully wrote", write_res)
+        self.assertTrue((self.root / "notes" / "todo.txt").exists())
+
+    def test_path_traversal_blocked(self) -> None:
+        res = self.runner.dispatch("read_file", {"path": "../secret.txt"})
+        self.assertIn("접근 거부", res)
+
+
+    def test_apply_patch_and_state_helpers(self) -> None:
+        import tempfile
+
+        from local_agent.agent import (
+            CodingAgent,
+            handle_slash_command,
+            load_agent_state,
+            record_agent_state_change,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base_dir = Path(tmp)
+            target = base_dir / "sample.py"
+            target.write_text("def calc(x):\n    return x + 1\n", encoding="utf-8")
+
+            runner = ToolRunner(base_dir, auto_approve=True)
+            out = runner.dispatch(
+                "apply_patch",
+                {
+                    "path": "sample.py",
+                    "old_text": "return x + 1",
+                    "new_text": "return x * 2",
+                },
+            )
+            self.assertIn("완료", out)
+            self.assertIn("x * 2", target.read_text(encoding="utf-8"))
+
+            record_agent_state_change(base_dir, "apply_patch", {"path": "sample.py"}, out)
+            state_text = load_agent_state(base_dir)
+            self.assertIn("sample.py", state_text)
+
+            agent = CodingAgent(workspace_root=base_dir, mode="code")
+            self.assertTrue(handle_slash_command(agent, "/rounds 75"))
+            self.assertEqual(agent.max_rounds, 75)
+
+    def test_run_command(self) -> None:
+        res = self.runner.run_command("python3 -c \"print('ok')\"")
+        self.assertIn("Exit code: 0", res)
+        self.assertIn("ok", res)
+
+
+class AgentLoopTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / "hello.txt").write_text("world\n", encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_trim_history_compacts_old_tools(self) -> None:
+        msgs = [{"role": "system", "content": "sys"}]
+        for i in range(12):
+            msgs.append({"role": "user", "content": f"u{i}"})
+            msgs.append({"role": "tool", "tool_name": "read_file", "content": "x" * 1000})
+        trimmed = trim_history(msgs, max_messages=10)
+        self.assertEqual(trimmed[0]["role"], "system")
+        self.assertLessEqual(len(trimmed), 11)
+        self.assertIn("compacted", trimmed[2]["content"])
+
+    def test_agent_executes_tool_call_then_answers(self) -> None:
+        agent = CodingAgent(workspace_root=self.root, auto_approve=True)
+        fake_responses = [
+            {
+                "role": "assistant",
+                "content": "",
+                "thinking": "",
+                "tool_calls": [
+                    {"function": {"name": "read_file", "arguments": {"path": "hello.txt"}}}
+                ],
+                "stats": {},
+            },
+            {
+                "role": "assistant",
+                "content": "hello.txt 파일 내용은 world 입니다.",
+                "thinking": "",
+                "tool_calls": [],
+                "stats": {"eval_count": 10, "prompt_eval_count": 20, "eval_duration": 1_000_000_000},
+            },
+        ]
+        with (
+            patch.object(agent.client, "supports_think_off", return_value=True),
+            patch.object(agent.client, "chat", side_effect=fake_responses),
+        ):
+            out = agent.run_turn("hello.txt 읽어줘")
+        self.assertIn("world", out)
+
+    def test_slash_commands(self) -> None:
+        agent = CodingAgent(workspace_root=self.root)
+        self.assertFalse(agent.think)
+        with patch.object(agent.client, "supports_think_off", return_value=True):
+            self.assertTrue(handle_slash_command(agent, "/think"))
+            self.assertTrue(agent.think)
+            self.assertTrue(handle_slash_command(agent, "/think"))
+            self.assertFalse(agent.think)
+        self.assertTrue(handle_slash_command(agent, "/ctx 4096"))
+        self.assertEqual(agent.num_ctx, 4096)
+        self.assertFalse(handle_slash_command(agent, "/exit"))
+
+    def test_cli_defaults_and_think_flag(self) -> None:
+        default_args = parse_args([])
+        self.assertEqual(default_args.model, "qwen3.5:4b")
+        self.assertFalse(default_args.think)
+
+        think_args = parse_args(["--think"])
+        self.assertTrue(think_args.think)
+
+    def test_forced_thinking_model_hides_thinking_when_off(self) -> None:
+        agent = CodingAgent(workspace_root=self.root, model="qwen3:4b", think=False)
+        captured: dict[str, object] = {}
+
+        def fake_chat(**kwargs):
+            captured.update(kwargs)
+            return {
+                "role": "assistant",
+                "content": "안녕하세요!",
+                "thinking": "internal thought",
+                "tool_calls": [],
+                "stats": {},
+            }
+
+        with (
+            patch.object(agent.client, "supports_think_off", return_value=False),
+            patch.object(agent.client, "chat", side_effect=fake_chat),
+        ):
+            out = agent.run_turn("안녕")
+        self.assertEqual(out, "안녕하세요!")
+        self.assertTrue(captured["think"])
+        self.assertIsNone(captured["on_thinking"])
+
+    def test_strip_thinking_tags(self) -> None:
+        self.assertEqual(strip_thinking_tags("<think>abc</think>\n최종 답변"), "최종 답변")
+        self.assertEqual(strip_thinking_tags("thought...\n</think>\n결과입니다"), "결과입니다")
+        self.assertEqual(strip_thinking_tags("일반 응답"), "일반 응답")
+
+
+class ExtendedToolsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.vault = self.root / "vault"
+        self.vault.mkdir()
+        self.anki_dir = self.root / "anki_staging"
+        self.cfg = AgentConfig(
+            obsidian_vault=self.vault,
+            anki_staging_dir=self.anki_dir,
+            anki_connect_url="http://127.0.0.1:19999",
+            image_api_url="http://127.0.0.1:19998",
+        )
+        self.runner = ToolRunner(self.root, auto_approve=True, config=self.cfg)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_all_13_tool_schemas_registered(self) -> None:
+        names = {s["function"]["name"] for s in TOOL_SCHEMAS}
+        expected = {
+            "list_files",
+            "search_text",
+            "read_file",
+            "write_file",
+            "edit_file",
+            "run_command",
+            "read_document",
+            "web_search",
+            "fetch_url",
+            "search_obsidian_notes",
+            "save_obsidian_note",
+            "create_anki_cards",
+            "generate_image",
+            "apply_patch",
+        }
+        self.assertEqual(names, expected)
+
+    def test_mode_switching_and_cli_flags(self) -> None:
+        agent = CodingAgent(workspace_root=self.root, mode="code", config=self.cfg)
+        self.assertIn("coding", agent.messages[0]["content"].lower())
+        self.assertTrue(handle_slash_command(agent, "/mode med"))
+        self.assertEqual(agent.mode, "med")
+        self.assertIn("CUBA MED", agent.messages[0]["content"])
+
+        args = parse_args(["--mode", "study", "--check-image"])
+        self.assertEqual(args.mode, "study")
+        self.assertTrue(args.check_image)
+
+    def test_obsidian_save_and_search(self) -> None:
+        saved = self.runner.dispatch(
+            "save_obsidian_note",
+            {
+                "title": "심장 해부학 요약",
+                "content": "좌심실은 전신 순환을 담당한다.",
+                "folder": "01_Courses/ANAT",
+                "tags": ["anat", "heart"],
+                "course": "ANAT",
+            },
+        )
+        self.assertIn("Saved Obsidian note", saved)
+        found = self.runner.dispatch("search_obsidian_notes", {"query": "좌심실"})
+        self.assertIn("심장_해부학_요약.md", found)
+
+        blocked = self.runner.dispatch("search_obsidian_notes", {"query": "x", "folder": "../../etc"})
+        self.assertIn("접근 거부", blocked)
+
+    def test_anki_tsv_fallback(self) -> None:
+        res = self.runner.dispatch(
+            "create_anki_cards",
+            {
+                "cards": [{"front": "Corazón", "back": "심장 / Heart"}],
+                "filename_stem": "cardio_test",
+            },
+        )
+        self.assertIn("saved 1 cards as TSV", res)
+        tsv_path = self.anki_dir / "cardio_test_anki.tsv"
+        self.assertTrue(tsv_path.is_file())
+        self.assertIn("Corazón\t심장 / Heart", tsv_path.read_text(encoding="utf-8"))
+
+    def test_web_parsers_and_url_validation(self) -> None:
+        title, body = extract_readable_text(
+            "<html><head><title>Med Page</title><script>var x=1;</script></head>"
+            "<body><h1>Title</h1><p>Hello world</p></body></html>"
+        )
+        self.assertEqual(title, "Med Page")
+        self.assertIn("Hello world", body)
+        self.assertNotIn("var x=1", body)
+
+        sample_ddg = (
+            '<div class="result results_links">'
+            '<a class="result__a" href="https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fa">Example Title</a>'
+            '<a class="result__snippet">Snippet text here</a>'
+            "</div>"
+        )
+        parsed = parse_ddg_html_results(sample_ddg)
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0]["url"], "https://example.org/a")
+        self.assertEqual(parsed[0]["title"], "Example Title")
+
+        bad_url = self.runner.dispatch("fetch_url", {"url": "file:///etc/passwd"})
+        self.assertIn("http:// or https://", bad_url)
+
+    def test_read_document_pdf_and_image_ocr(self) -> None:
+        pdf_file = self.root / "sample.pdf"
+        pdf_file.write_bytes(b"%PDF-1.4 dummy")
+        img_file = self.root / "slide.png"
+        img_file.write_bytes(b"png")
+
+        with (
+            patch("local_agent.doc_tools.shutil.which", return_value="/usr/bin/tool"),
+            patch(
+                "local_agent.doc_tools.subprocess.run",
+                return_value=subprocess.CompletedProcess(
+                    args=[], returncode=0, stdout="Extracted medical lecture text " * 3, stderr=""
+                ),
+            ),
+        ):
+            pdf_res = self.runner.dispatch("read_document", {"path": "sample.pdf"})
+            self.assertIn("pdftotext", pdf_res)
+            self.assertIn("Extracted medical lecture text", pdf_res)
+
+            img_res = self.runner.dispatch("read_document", {"path": "slide.png"})
+            self.assertIn("tesseract", img_res)
+
+    def test_generate_image_missing_backend_and_mocked_http_api(self) -> None:
+        missing = self.runner.dispatch("generate_image", {"prompt": "anatomical heart diagram"})
+        self.assertIn("실행 중인 오프라인 이미지 생성 백엔드가 없습니다", missing)
+
+        fake_png = base64.b64encode(b"\x89PNG\r\n\x1a\nfake").decode("ascii")
+        mock_resp = MagicMock()
+        mock_resp.__enter__.return_value = mock_resp
+        mock_resp.read.return_value = json.dumps({"images": [fake_png]}).encode("utf-8")
+
+        media_dir = self.root / "out"
+        with (
+            patch.dict(os.environ, {"LOCAL_AGENT_MEDIA_DIR": str(media_dir)}),
+            patch("local_agent.image_tools._probe_http_api", return_value=True),
+            patch("local_agent.image_tools._unload_ollama_model") as mock_unload,
+            patch("local_agent.image_tools.urllib.request.urlopen", return_value=mock_resp),
+        ):
+            res = self.runner.dispatch(
+                "generate_image",
+                {"prompt": "heart diagram", "output_path": "out/heart.png"},
+            )
+            self.assertIn("Generated offline image", res)
+            self.assertTrue((media_dir / "heart.png").is_file())
+            mock_unload.assert_called_once()
+
+    def test_probe_http_api_supports_draw_things_options_endpoint(self) -> None:
+        from local_agent.image_tools import _probe_http_api
+
+        mock_resp = MagicMock()
+        mock_resp.__enter__.return_value = mock_resp
+        mock_resp.status = 200
+        with patch("local_agent.image_tools.urllib.request.urlopen", return_value=mock_resp) as mock_open:
+            self.assertTrue(_probe_http_api("http://127.0.0.1:7860"))
+            called_url = mock_open.call_args[0][0].full_url
+            self.assertTrue(called_url.endswith("/sdapi/v1/options"))
+
+
+if __name__ == "__main__":
+    unittest.main()
