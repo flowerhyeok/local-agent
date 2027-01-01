@@ -128,3 +128,33 @@ def prepare_anki_batch(
         course=course,
         mode=mode,
     )
+
+
+def format_telemetry_summary(
+    summary: dict[str, object], *, compact: bool = False
+) -> str:
+    """Format SessionTelemetry.summary() for /stats output."""
+    session_id = str(summary.get("session_id", "-"))
+    mode = str(summary.get("mode", "-"))
+    calls = int(summary.get("tool_calls", 0) or 0)
+    failures = int(summary.get("tool_failures", 0) or 0)
+    prompt_tok = int(summary.get("prompt_tokens", 0) or 0)
+    output_tok = int(summary.get("output_tokens", 0) or 0)
+    log_path = str(summary.get("log_path", "-"))
+
+    fail_rate = (failures / calls * 100.0) if calls else 0.0
+    if compact:
+        return (
+            f"[stats · {session_id} · {mode}] "
+            f"tools={calls} (fail={failures}, {fail_rate:.1f}%) "
+            f"tok={prompt_tok}in/{output_tok}out"
+        )
+
+    return "\n".join(
+        [
+            f"세션: {session_id} (모드: {mode})",
+            f"도구 호출: {calls}회 (실패: {failures}회, {fail_rate:.1f}%)",
+            f"토큰: prompt {prompt_tok} / output {output_tok}",
+            f"로그: {log_path}",
+        ]
+    )

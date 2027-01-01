@@ -69,3 +69,31 @@ class RuntimeHooksTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TelemetryFormatTests(unittest.TestCase):
+    def test_format_telemetry_summary_full_and_compact(self) -> None:
+        from local_agent.runtime_hooks import format_telemetry_summary
+
+        summary = {
+            "session_id": "sess_1",
+            "mode": "med",
+            "tool_calls": 4,
+            "tool_failures": 1,
+            "prompt_tokens": 250,
+            "output_tokens": 90,
+            "log_path": "/tmp/sess_1.jsonl",
+        }
+        full = format_telemetry_summary(summary)
+        self.assertIn("sess_1", full)
+        self.assertIn("25.0%", full)
+
+        compact = format_telemetry_summary(summary, compact=True)
+        self.assertIn("tools=4", compact)
+        self.assertIn("250in/90out", compact)
+
+    def test_format_telemetry_summary_handles_zero_calls(self) -> None:
+        from local_agent.runtime_hooks import format_telemetry_summary
+
+        text = format_telemetry_summary({"session_id": "empty"})
+        self.assertIn("0회 (실패: 0회, 0.0%)", text)
