@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import resource
 import tempfile
 import time
 from pathlib import Path
@@ -24,7 +25,12 @@ from local_agent.runtime_hooks import (  # noqa: E402
 )
 
 
-def run_smoke(keep_temp: bool = False, vault_override: str | None = None) -> int:
+def _peak_rss_mb() -> float:
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return round(rss / (1024 * 1024) if sys.platform == "darwin" else rss / 1024, 2)
+
+
+def run_smoke(keep_temp: bool = False, vault_override: str | None = None, query: str = "BM25") -> int:
     tmp_ctx = tempfile.TemporaryDirectory(prefix="local-agent-smoke-")
     tmp_dir = Path(tmp_ctx.name)
     try:
@@ -51,7 +57,9 @@ def run_smoke(keep_temp: bool = False, vault_override: str | None = None) -> int
         idx_a = OfflineNoteIndex(db_path=db_a)
         synced_a = idx_a.sync_vault(vault_a)
         sync_ms = round((time.perf_counter() - sync_start) * 1000, 2)
-        hits_a = idx_a.search("BM25", limit=5)
+        s_t0 = time.perf_counter()
+        hits_a = idx_a.search(query, limit=5)
+        search_ms = round((time.perf_counter() - s_t0) * 1000, 2)
         if not hits_a:
             raise AssertionError(f"Expected FTS5 hit in vault_a (synced={synced_a})")
 
@@ -98,7 +106,11 @@ def run_smoke(keep_temp: bool = False, vault_override: str | None = None) -> int
                 {
                     "status": "ok",
                     "sync_ms": sync_ms,
+                    "search_query": query,
+                    "search_ms": search_ms,
                     "vault_a_hits": len(hits_a),
+                    "db_size_kb": round(db_a.stat().st_size / 1024, 1) if db_a.exists() else 0.0,
+                    "peak_rss_mb": _peak_rss_mb(),
                     "blocked_skipped": blocked_skipped,
                     "allowed_count": len(allowed_cards),
                     "guard_block_total": total,
@@ -123,8 +135,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run upgraded local guard smoke check.")
     parser.add_argument("--keep-temp", action="store_true")
     parser.add_argument("--vault", default=None, help="Optional real Obsidian vault path to benchmark.")
+    parser.add_argument("--query", default="BM25")
     args = parser.parse_args()
-    return run_smoke(keep_temp=args.keep_temp, vault_override=args.vault)
+    return run_smoke(keep_temp=args.keep_temp, vault_override=args.vault, query=args.query)
 
 
 if __name__ == "__main__":
