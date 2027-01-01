@@ -142,6 +142,13 @@ def trim_history(
                     "content": content[:MAX_OLD_TOOL_RESULT_CHARS] + "\n... [earlier tool output compacted]",
                 }
         compacted.append(msg)
+
+    summary = _build_state_summary(workspace_root)
+    if summary and compacted:
+        head = dict(compacted[0])
+        if head.get("role") == "system" and "[상태 요약 · 최근 수정 파일]" not in str(head.get("content", "")):
+            head["content"] = f"{head.get('content', '')}\n{summary}".strip()
+            compacted = [head, *compacted[1:]]
     return compacted
 
 
