@@ -68,6 +68,31 @@ class KnowledgeGuardTests(unittest.TestCase):
         tags = normalize_tags(["Physio", "physio", "  Cardio  "])
         self.assertEqual(tags, ["physio", "cardio"])
 
+    def test_evaluate_evidence_decisions(self) -> None:
+        from local_agent.knowledge_guard import EvidenceRef, evaluate_evidence
+
+        blocked = evaluate_evidence([], tags=["Med", "ANAT"])
+        self.assertEqual(blocked.status, "block")
+        self.assertIn("missing_evidence_source", blocked.reasons)
+
+        warned = evaluate_evidence(
+            [EvidenceRef(source="anatomy.pdf", locator="", excerpt="")],
+            require_locator=True,
+            tags=["Med", "med"],
+        )
+        self.assertEqual(warned.status, "warn")
+        self.assertIn("missing_evidence_locator", warned.reasons)
+        self.assertIn("missing_evidence_excerpt", warned.reasons)
+
+        allowed = evaluate_evidence(
+            [EvidenceRef(source="anatomy.pdf", locator="p.14", excerpt="좌심실 순환")],
+            require_locator=True,
+            tags=["Med", "Heart"],
+        )
+        self.assertEqual(allowed.status, "allow")
+        self.assertEqual(allowed.reasons, [])
+        self.assertEqual(allowed.normalized_tags, ["med", "heart"])
+
 
 if __name__ == "__main__":
     unittest.main()
