@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 from unittest.mock import MagicMock, patch
 
 from local_agent.agent import CodingAgent, handle_slash_command, trim_history
@@ -40,6 +41,49 @@ class ToolRunnerTests(unittest.TestCase):
 
         found = self.runner.search_text("greet")
         self.assertIn("src/app.py:1:", found)
+
+
+    def test_search_text_rg_git_grep_and_python_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "src").mkdir()
+            target = root / "src" / "mod.py"
+            target.write_text("def needle():\n    return 42\n", encoding="utf-8")
+            runner = ToolRunner(root, auto_approve=True)
+
+            # 1. rg 우선 경로
+            rg_proc = mock.Mock(returncode=0, stdout="src/mod.py:1:def needle():\n", stderr="")
+            with (
+                mock.patch("local_agent.tools.shutil.which", side_effect=lambda name: f"/usr/bin/{name}"),
+                mock.patch("local_agent.tools.subprocess.run", return_value=rg_proc) as run_mock,
+            ):
+                out = runner.search_text("needle")
+                self.assertIn("needle", out)
+                self.assertIn("/usr/bin/rg", run_mock.call_args[0][0][0])
+
+            # 2. rg 실패 -> git grep 폴백
+            (root / ".git").mkdir()
+            git_proc = mock.Mock(returncode=0, stdout="src/mod.py:1:def needle():\n", stderr="")
+
+            def _side_effect(cmd, **_kwargs):
+                if cmd[0].endswith("rg"):
+                    return mock.Mock(returncode=2, stdout="", stderr="rg error")
+                return git_proc
+
+            with (
+                mock.patch("local_agent.tools.shutil.which", side_effect=lambda name: f"/usr/bin/{name}"),
+                mock.patch("local_agent.tools.subprocess.run", side_effect=_side_effect),
+            ):
+                out = runner.search_text("needle")
+                self.assertIn("needle", out)
+
+            # 3. 둘 다 불가 -> Python 순회 안전망
+            with (
+                mock.patch("local_agent.tools.shutil.which", return_value=None),
+                mock.patch("local_agent.tools.subprocess.run", side_effect=AssertionError("should not run")),
+            ):
+                out = runner.search_text("needle")
+                self.assertIn("src/mod.py:1:", out)
 
     def test_read_edit_and_write(self) -> None:
         read_res = self.runner.read_file("src/app.py", start_line=1, end_line=2)
