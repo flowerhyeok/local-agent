@@ -682,6 +682,7 @@ class ToolRunner:
         try:
             proc = subprocess.run(
                 command,
+                check=False,
                 shell=True,
                 cwd=self.workspace_root,
                 capture_output=True,

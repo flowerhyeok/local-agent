@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 import html
 import re
 import urllib.error
@@ -20,8 +22,8 @@ MAX_WEB_CHARS_HARD = 12000
 class _ReadableTextParser(HTMLParser):
     """Extract title and visible text while skipping script/style/noscript blocks."""
 
-    _SKIP_TAGS = {"script", "style", "noscript", "svg"}
-    _BLOCK_TAGS = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section", "article"}
+    _SKIP_TAGS: ClassVar[set[str]] = {"script", "style", "noscript", "svg"}
+    _BLOCK_TAGS: ClassVar[set[str]] = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section", "article"}
 
     def __init__(self) -> None:
         super().__init__()

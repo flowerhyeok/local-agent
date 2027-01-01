@@ -51,8 +51,10 @@ def describe_image_backends(config: AgentConfig) -> str:
         "오프라인 이미지 생성 백엔드 상태:",
         f"  0) Draw Things MCP ({_mcp_endpoint_url(config)}): {'연결됨' if _probe_mcp_endpoint(_mcp_endpoint_url(config)) else '미연결'}",
         f"  1) Draw Things / A1111 로컬 API ({config.image_api_url}): {'연결됨' if api_up else '미연결'}",
-        f"  2) stable-diffusion.cpp CLI ({sd_bin or '미설치'}) / 모델 ({config.sd_model or '미지정'}): "
-        f"{'준비됨' if (sd_bin and sd_model_ok) else '미설정'}",
+        (
+            f"  2) stable-diffusion.cpp CLI ({sd_bin or '미설치'}) / 모델 ({config.sd_model or '미지정'}): "
+            f"{'준비됨' if (sd_bin and sd_model_ok) else '미설정'}"
+        ),
         "",
         "M1 8GB 권장 오프라인 세팅 방법 (택 1):",
         "  방법 A [가장 쉬움 - Draw Things 앱]:",
@@ -142,7 +144,7 @@ def _try_drawthings_mcp(
         sys.path.insert(0, bridge_dir)
     try:
         from drawthings_mcp_bridge import DrawThingsMCPBridge
-    except Exception:
+    except (ImportError, OSError, RuntimeError, ValueError):
         return None
 
     try:
@@ -168,7 +170,7 @@ def _try_drawthings_mcp(
                     output_file.write_bytes(src_path.read_bytes())
                     return f"Draw Things MCP 이미지 생성 완료: {output_file} (원본: {src_path})"
         return raw if raw else None
-    except Exception:
+    except (ImportError, OSError, RuntimeError, ValueError):
         return None
 
 
@@ -208,7 +210,7 @@ def _run_sd_cli(
     ]
     if negative_prompt.strip():
         cmd.extend(["-n", negative_prompt.strip()])
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    proc = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=300)
     if proc.returncode != 0 or not output_file.is_file():
         detail = (proc.stderr or proc.stdout).strip()
         return f"Error: sd-cli failed (exit {proc.returncode}): {detail}"

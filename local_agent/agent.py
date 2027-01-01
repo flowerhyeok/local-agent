@@ -29,7 +29,7 @@ def load_agent_state(work_dir: Path | None = None) -> str:
         return ""
     try:
         data = json.loads(state_file.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return ""
     if not isinstance(data, dict):
         return ""
@@ -61,7 +61,7 @@ def record_agent_state_change(work_dir: Path | None, tool_name: str, args: dict[
     state_file = state_dir / "state.json"
     try:
         data = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         data = {}
     if not isinstance(data, dict):
         data = {}
@@ -213,7 +213,7 @@ class CodingAgent:
                 sys.stdout.write(style(chunk, DIM))
                 sys.stdout.flush()
 
-            def on_token(chunk: str) -> None:
+            def on_token(chunk: str) -> None:  # noqa: B023
                 nonlocal content_started
                 if thinking_started and not content_started:
                     sys.stdout.write("\n\n")

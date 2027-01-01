@@ -76,6 +76,7 @@ def _read_pdf_with_pdftotext(pdf_path: Path, start_page: int, end_page: int) -> 
         return None
     proc = subprocess.run(
         [pdftotext, "-f", str(start_page), "-l", str(end_page), str(pdf_path), "-"],
+        check=False,
         capture_output=True,
         text=True,
         timeout=30,
@@ -106,7 +107,7 @@ def _ocr_pdf_with_vision(pdf_path: Path, start_page: int, end_page: int, lang: s
             "--render-scale",
             "1.5",
         ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        proc = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=180)
         if proc.returncode != 0 or not out_txt.is_file():
             detail = (proc.stderr or proc.stdout).strip()
             return f"Error: apple-vision-ocr failed (exit {proc.returncode}): {detail}"
@@ -129,6 +130,7 @@ def _ocr_image_with_tesseract(img_path: Path, lang: str) -> str:
                 converted = Path(tmp_dir_obj.name) / "converted.png"
                 conv = subprocess.run(
                     [sips, "-s", "format", "png", str(img_path), "--out", str(converted)],
+                    check=False,
                     capture_output=True,
                     text=True,
                     timeout=30,
@@ -138,6 +140,7 @@ def _ocr_image_with_tesseract(img_path: Path, lang: str) -> str:
 
         proc = subprocess.run(
             [tesseract, str(target_img), "stdout", "-l", _tesseract_langs(lang)],
+            check=False,
             capture_output=True,
             text=True,
             timeout=60,
