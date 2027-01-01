@@ -95,9 +95,27 @@ def run_smoke(keep_temp: bool = False, vault_override: str | None = None, query:
         with session_log.open("a", encoding="utf-8") as fh:
             fh.write("{corrupt-json-line\n")
 
-        total, by_tool = summarize_guard_blocks_from_log(str(session_log))
-        if total < 1:
-            raise AssertionError(f"Expected guard_block total >= 1, got {(total, by_tool)}")
+        rotated_log = log_dir / f"{session_log.stem}.1.jsonl"
+        session_log.replace(rotated_log)
+        telemetry_after_rotate = SessionTelemetry(log_dir, "compact", session_id="smoke-v4-rot")
+        prepare_anki_batch(
+            cards=[{"front": "Q2", "back": "A2"}],
+            evidences=[],
+            strict=True,
+            telemetry=telemetry_after_rotate,
+        )
+        new_logs = sorted(log_dir.glob("*.jsonl"))
+        total_rot, by_tool_rot = summarize_guard_blocks_from_log(str(rotated_log))
+        total_all = 0
+        by_tool_all: dict[str, int] = {}
+        for lf in new_logs:
+            t_part, b_part = summarize_guard_blocks_from_log(str(lf))
+            total_all += t_part
+            for k, v in b_part.items():
+                by_tool_all[k] = by_tool_all.get(k, 0) + v
+        total, by_tool = total_all, by_tool_all
+        if total < 2 or total_rot < 1:
+            raise AssertionError(f"Expected rotated guard_block total >= 2, got {(total_rot, total, by_tool)}")
         summary_compact = format_telemetry_summary({"log_path": str(session_log)}, compact=True)
         summary_full = format_telemetry_summary({"log_path": str(session_log)}, compact=False)
 
