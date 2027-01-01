@@ -94,5 +94,34 @@ class KnowledgeGuardTests(unittest.TestCase):
         self.assertEqual(allowed.normalized_tags, ["med", "heart"])
 
 
+
+    def test_evaluate_evidence_edge_cases(self) -> None:
+        from local_agent.knowledge_guard import EvidenceRef, evaluate_evidence
+
+        none_decision = evaluate_evidence(None, tags=["Med"])
+        self.assertEqual(none_decision.status, "block")
+        self.assertEqual(none_decision.reasons, ["missing_evidence_source"])
+        self.assertEqual(none_decision.normalized_tags, ["med"])
+
+        whitespace_only = evaluate_evidence(
+            [EvidenceRef(source="   \n\t  ", locator="p.1", excerpt="본문")],
+            require_locator=True,
+        )
+        self.assertEqual(whitespace_only.status, "block")
+        self.assertEqual(whitespace_only.reasons, ["missing_evidence_source"])
+
+        no_locator_required = evaluate_evidence(
+            [
+                EvidenceRef(source="", locator="", excerpt="무시됨"),
+                EvidenceRef(source="notes.md", locator="", excerpt=""),
+            ],
+            require_locator=False,
+            tags=["Cardio", "cardio"],
+        )
+        self.assertEqual(no_locator_required.status, "warn")
+        self.assertEqual(no_locator_required.reasons, ["missing_evidence_excerpt"])
+        self.assertEqual(no_locator_required.normalized_tags, ["cardio"])
+
+
 if __name__ == "__main__":
     unittest.main()
