@@ -207,8 +207,21 @@ def create_anki_cards(
     deck: str = "",
     tags: list[str] | None = None,
     filename_stem: str = "",
+    evidences: list[Any] | None = None,
+    strict: bool = False,
 ) -> str:
     """Create Anki cards via AnkiConnect or fall back to a TSV file in anki_staging_dir."""
+    if evidences is not None:
+        from local_agent.runtime_hooks import prepare_anki_batch
+
+        prepared_cards, skipped_count = prepare_anki_batch(
+            cards,
+            evidences=evidences,
+            strict=strict,
+        )
+        if not prepared_cards and skipped_count:
+            return "[BLOCKED] 근거 부족으로 Anki 카드 생성이 차단되었습니다."
+        cards = prepared_cards
     normalized: list[dict[str, str]] = []
     for item in cards or []:
         if not isinstance(item, dict):
@@ -246,3 +259,30 @@ def create_anki_cards(
     stem = filename_stem.strip() or f"cards_{date.today().isoformat()}"
     tsv_path = _write_anki_tsv(config.anki_staging_dir.expanduser(), stem, normalized)
     return f"AnkiConnect unreachable ({detail}); saved {len(normalized)} cards as TSV: {tsv_path}"
+
+
+def collect_anki_evidences(config: AgentConfig, cards: list[dict[str, Any]]) -> list[Any]:
+    """Collect offline FTS5 EvidenceRef items matching flashcard fronts/backs."""
+    vault = getattr(config, "obsidian_vault", None)
+    if not vault or not cards:
+        return []
+    query = " ".join(
+        f"{c.get('front', '')} {c.get('back', '')}".strip()
+        for c in cards[:3]
+    ).strip()
+    if not query:
+        return []
+    try:
+        from local_agent.offline_search import (
+            OfflineNoteIndex,
+            hits_to_evidences,
+            index_db_path_for_vault,
+        )
+
+        vault_path = Path(vault)
+        index = OfflineNoteIndex(index_db_path_for_vault(vault_path))
+        index.sync_vault(vault_path)
+        hits = index.search(query, limit=3)
+        return hits_to_evidences(hits)
+    except Exception:  # noqa: BLE001
+        return []

@@ -14,6 +14,7 @@ from typing import Any
 from .config import AgentConfig
 from .doc_tools import read_document_file
 from .image_tools import generate_offline_image
+from .study_tools import collect_anki_evidences as collect_anki_evidences_impl
 from .study_tools import create_anki_cards as create_anki_cards_impl
 from .study_tools import save_obsidian_note as save_obsidian_note_impl
 from .study_tools import search_obsidian_notes as search_obsidian_notes_impl
@@ -1035,6 +1036,7 @@ class ToolRunner:
         tags: list[str] | None = None,
         filename_stem: str = "",
     ) -> str:
+        evidences = collect_anki_evidences_impl(self.config, cards)
         return create_anki_cards_impl(
             self.config,
             self._approve,
@@ -1042,6 +1044,7 @@ class ToolRunner:
             deck=deck,
             tags=tags,
             filename_stem=filename_stem,
+            evidences=evidences or None,
         )
 
     def generate_image(

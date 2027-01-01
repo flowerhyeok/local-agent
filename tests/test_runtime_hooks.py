@@ -158,6 +158,44 @@ class RuntimeHooksTests(unittest.TestCase):
             self.assertEqual(len(guard_records), 2)
             self.assertTrue(all(r.get("error_code") == "BLOCKED" for r in guard_records))
 
+    def test_collect_anki_evidences_and_strict_block(self) -> None:
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from local_agent.config import AgentConfig
+        from local_agent.study_tools import collect_anki_evidences, create_anki_cards
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vault = root / "vault"
+            (vault / "01_Courses").mkdir(parents=True)
+            (vault / "01_Courses" / "heart.md").write_text(
+                "# 심장\n\n좌심실은 전신 순환을 담당한다.",
+                encoding="utf-8",
+            )
+
+            cfg = AgentConfig()
+            cfg.obsidian_vault = vault
+            cfg.anki_staging_dir = root / "staging"
+
+            cards = [{"front": "좌심실 기능", "back": "전신 순환"}]
+            fake_home = root / "home"
+            with mock.patch.dict(os.environ, {"HOME": str(fake_home)}, clear=False):
+                evs = collect_anki_evidences(cfg, cards)
+                self.assertTrue(len(evs) >= 1)
+
+                blocked = create_anki_cards(
+                    cfg,
+                    lambda _msg: True,
+                    cards,
+                    evidences=[],
+                    strict=True,
+                )
+                self.assertIn("[BLOCKED]", blocked)
+
+
 if __name__ == "__main__":
     unittest.main()
 
