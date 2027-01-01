@@ -171,6 +171,40 @@ def prepare_anki_batch(
     )
 
 
+def summarize_guard_blocks_from_log(log_path: str) -> tuple[int, dict[str, int]]:
+    """Aggregate guard_block events from a session JSONL log file."""
+    if not log_path or log_path == "-":
+        return 0, {}
+    path = Path(log_path)
+    if not path.is_file():
+        return 0, {}
+
+    import json
+
+    total = 0
+    by_tool: dict[str, int] = {}
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return 0, {}
+
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        if rec.get("event") == "guard_block" or rec.get("error_code") == "BLOCKED":
+            total += 1
+            tool = str(rec.get("tool") or "unknown")
+            by_tool[tool] = by_tool.get(tool, 0) + 1
+    return total, by_tool
+
+
 def format_telemetry_summary(
     summary: dict[str, object], *, compact: bool = False
 ) -> str:
@@ -184,18 +218,27 @@ def format_telemetry_summary(
     log_path = str(summary.get("log_path", "-"))
 
     fail_rate = (failures / calls * 100.0) if calls else 0.0
+    block_total, block_by_tool = summarize_guard_blocks_from_log(log_path)
+    block_detail = ", ".join(
+        f"{tool}:{cnt}" for tool, cnt in sorted(block_by_tool.items())
+    )
+
     if compact:
-        return (
+        base = (
             f"[stats · {session_id} · {mode}] "
             f"tools={calls} (fail={failures}, {fail_rate:.1f}%) "
             f"tok={prompt_tok}in/{output_tok}out"
         )
+        if block_total:
+            return f"{base} blocks={block_total} ({block_detail})"
+        return base
 
-    return "\n".join(
-        [
-            f"세션: {session_id} (모드: {mode})",
-            f"도구 호출: {calls}회 (실패: {failures}회, {fail_rate:.1f}%)",
-            f"토큰: prompt {prompt_tok} / output {output_tok}",
-            f"로그: {log_path}",
-        ]
-    )
+    lines = [
+        f"세션: {session_id} (모드: {mode})",
+        f"도구 호출: {calls}회 (실패: {failures}회, {fail_rate:.1f}%)",
+        f"토큰: prompt {prompt_tok} / output {output_tok}",
+        f"로그: {log_path}",
+    ]
+    if block_total:
+        lines.append(f"가드 차단: {block_total}회 ({block_detail})")
+    return "\n".join(lines)

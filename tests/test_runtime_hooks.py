@@ -195,6 +195,39 @@ class RuntimeHooksTests(unittest.TestCase):
                 )
                 self.assertIn("[BLOCKED]", blocked)
 
+    def test_format_telemetry_summary_includes_guard_blocks(self) -> None:
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from local_agent.runtime_hooks import format_telemetry_summary
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log_file = Path(tmp) / "session.jsonl"
+            records = [
+                {"event": "guard_block", "tool": "prepare_obsidian_write", "error_code": "BLOCKED"},
+                {"event": "guard_block", "tool": "prepare_anki_batch", "error_code": "BLOCKED"},
+                {"event": "guard_block", "tool": "prepare_anki_batch", "error_code": "BLOCKED"},
+            ]
+            log_file.write_text(
+                "\n".join(json.dumps(r) for r in records) + "\n",
+                encoding="utf-8",
+            )
+            summary = {
+                "session_id": "s-guard",
+                "mode": "med",
+                "tool_calls": 3,
+                "tool_failures": 3,
+                "prompt_tokens": 100,
+                "output_tokens": 50,
+                "log_path": str(log_file),
+            }
+            full = format_telemetry_summary(summary)
+            compact = format_telemetry_summary(summary, compact=True)
+            self.assertIn("가드 차단: 3회", full)
+            self.assertIn("prepare_anki_batch:2", full)
+            self.assertIn("blocks=3 (prepare_anki_batch:2, prepare_obsidian_write:1)", compact)
+
 
 if __name__ == "__main__":
     unittest.main()
