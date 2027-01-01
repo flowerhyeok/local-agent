@@ -71,7 +71,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "list_files",
-            "description": "List files and directories inside the workspace.",
+            "description": "List files and directories only when the user asks to discover or list files, or when the target path is unknown. Do not call this before read_file when the user provides an exact file path.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -91,7 +91,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "search_text",
-            "description": "Search for a text or regex pattern across files in the workspace.",
+            "description": "Search file contents for a text or regex pattern when the user requests a content search or when searching is necessary to identify a target. Do not use for reading a file whose exact path is already known.",
             "parameters": {
                 "type": "object",
                 "required": ["pattern"],
@@ -112,7 +112,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "read_file",
-            "description": "Read a range of lines from a file with line numbers.",
+            "description": "Read the specified file directly. When the user provides an exact file path, call this tool without first calling list_files or search_text. Reads at most 150 lines per call and reports the total file line count.",
             "parameters": {
                 "type": "object",
                 "required": ["path"],
@@ -649,28 +649,44 @@ class ToolRunner:
             return f"Error: File not found: {path}"
 
         try:
-            lines = target.read_text(encoding="utf-8").splitlines()
+            start = max(1, int(start_line))
+            requested_end = start + 119 if end_line is None else int(end_line)
+        except (TypeError, ValueError):
+            return "Error: start_line and end_line must be integers."
+
+        if requested_end < start:
+            return (
+                f"Error: end_line ({requested_end}) "
+                f"cannot be less than start_line ({start})."
+            )
+
+        end = min(requested_end, start + MAX_READ_LINES - 1)
+
+        selected: list[str] = []
+        total = 0
+
+        try:
+            with target.open("r", encoding="utf-8") as stream:
+                for total, line in enumerate(stream, start=1):
+                    if start <= total <= end:
+                        selected.append(line.rstrip("\r\n"))
         except UnicodeDecodeError:
             return f"Error: '{path}' is a binary file and cannot be read as UTF-8 text."
+        except OSError as exc:
+            return f"Error reading '{path}': {exc}"
 
-        total = len(lines)
         if total == 0:
             return f"{self._rel_str(target)} (empty file)"
-
-        start = max(1, int(start_line))
-        if end_line is None:
-            end = min(total, start + 119)
-        else:
-            end = min(total, int(end_line))
-
-        if end - start + 1 > MAX_READ_LINES:
-            end = start + MAX_READ_LINES - 1
 
         if start > total:
             return f"Error: start_line {start} exceeds total lines ({total})."
 
-        body = "\n".join(f"L{idx}: {lines[idx - 1]}" for idx in range(start, end + 1))
-        header = f"File: {self._rel_str(target)} (lines {start}-{end} of {total})"
+        actual_end = min(end, total)
+        body = "\n".join(
+            f"L{idx}: {line}"
+            for idx, line in enumerate(selected, start=start)
+        )
+        header = f"File: {self._rel_str(target)} (lines {start}-{actual_end} of {total})"
         return f"{header}\n{body}"
 
     def write_file(self, path: str, content: str) -> str:

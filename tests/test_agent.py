@@ -17,6 +17,7 @@ from local_agent.cli import parse_args
 from local_agent.client import strip_thinking_tags
 from local_agent.config import AgentConfig
 from local_agent.tools import TOOL_SCHEMAS, ToolRunner
+from local_agent.modes import build_system_prompt
 from local_agent.web_tools import extract_readable_text, parse_ddg_html_results
 
 
@@ -141,6 +142,48 @@ class ToolRunnerTests(unittest.TestCase):
         write_res = self.runner.write_file("notes/todo.txt", "line1\nline2\n")
         self.assertIn("Successfully wrote", write_res)
         self.assertTrue((self.root / "notes" / "todo.txt").exists())
+
+    def test_read_file_line_limits_and_invalid_ranges(self) -> None:
+        target = self.root / "large.txt"
+        target.write_text(
+            "".join(f"line-{i}\n" for i in range(1, 201)),
+            encoding="utf-8",
+        )
+
+        result = self.runner.read_file(
+            "large.txt",
+            start_line=10,
+            end_line=200,
+        )
+
+        self.assertIn("lines 10-159 of 200", result)
+        self.assertIn("L10: line-10", result)
+        self.assertIn("L159: line-159", result)
+        self.assertNotIn("L160:", result)
+        self.assertEqual(
+            sum(1 for line in result.splitlines() if line.startswith("L")),
+            150,
+        )
+
+        reversed_range = self.runner.read_file(
+            "large.txt",
+            start_line=20,
+            end_line=10,
+        )
+        self.assertIn("cannot be less than start_line", reversed_range)
+
+        invalid_start = self.runner.read_file(
+            "large.txt",
+            start_line="invalid",
+        )
+        self.assertIn("must be integers", invalid_start)
+
+        invalid_end = self.runner.read_file(
+            "large.txt",
+            start_line=1,
+            end_line="invalid",
+        )
+        self.assertIn("must be integers", invalid_end)
 
     def test_path_traversal_blocked(self) -> None:
         res = self.runner.dispatch("read_file", {"path": "../secret.txt"})
@@ -278,6 +321,114 @@ class AgentLoopTests(unittest.TestCase):
             total_chars = sum(len(str(m.get("content", ""))) for m in trimmed)
             self.assertLessEqual(total_chars, 6500)
 
+    def test_agent_records_successful_write_file_automatically(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            agent = CodingAgent(
+                workspace_root=root,
+                auto_approve=True,
+            )
+
+            fake_responses = [
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "thinking": "",
+                    "tool_calls": [
+                        {
+                            "function": {
+                                "name": "write_file",
+                                "arguments": {
+                                    "path": "notes/integration.txt",
+                                    "content": "automatic state recording",
+                                },
+                            }
+                        }
+                    ],
+                    "stats": {},
+                },
+                {
+                    "role": "assistant",
+                    "content": "파일 저장 완료",
+                    "thinking": "",
+                    "tool_calls": [],
+                    "stats": {},
+                },
+            ]
+
+            with (
+                patch.object(agent.client, "supports_think_off", return_value=True),
+                patch.object(agent.client, "chat", side_effect=fake_responses),
+            ):
+                agent.run_turn("notes/integration.txt 파일을 작성해")
+
+            target = root / "notes" / "integration.txt"
+            self.assertTrue(target.is_file())
+            self.assertEqual(
+                target.read_text(encoding="utf-8"),
+                "automatic state recording",
+            )
+
+            state_file = root / ".local_agent" / "state.json"
+            self.assertTrue(state_file.is_file())
+
+            state = json.loads(state_file.read_text(encoding="utf-8"))
+            self.assertIn("notes/integration.txt", state["files"])
+            self.assertIn("write_file:notes/integration.txt", state["done"])
+
+    def test_state_recording_handles_malformed_field_types(self) -> None:
+        from local_agent.agent import record_agent_state_change
+
+        malformed_values = [None, "invalid", {"unexpected": "value"}, 123]
+
+        for field in ("files", "done"):
+            for malformed in malformed_values:
+                with self.subTest(field=field, malformed=malformed):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        root = Path(tmp)
+                        state_dir = root / ".local_agent"
+                        state_dir.mkdir()
+                        state_file = state_dir / "state.json"
+
+                        data = {"files": [], "done": []}
+                        data[field] = malformed
+                        state_file.write_text(json.dumps(data), encoding="utf-8")
+
+                        record_agent_state_change(
+                            root, "write_file",
+                            {"path": "recovered.txt"}, "success"
+                        )
+
+                        result = json.loads(state_file.read_text(encoding="utf-8"))
+                        self.assertEqual(result["files"], ["recovered.txt"])
+                        self.assertEqual(result["done"], ["write_file:recovered.txt"])
+                        self.assertFalse(list(state_dir.glob("state.*.tmp")))
+
+    def test_agent_does_not_record_failed_or_declined_changes(self) -> None:
+        from local_agent.agent import record_agent_state_change
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rejected_results = [
+                "Error: File not found",
+                "User declined write_file.",
+                "[오류] 수정 실패",
+                "[취소됨] 작업 취소",
+                "[루프 방지] 반복 호출",
+            ]
+
+            for result in rejected_results:
+                record_agent_state_change(
+                    root,
+                    "write_file",
+                    {"path": "notes/failed.txt"},
+                    result,
+                )
+
+            state_file = root / ".local_agent" / "state.json"
+            self.assertFalse(state_file.exists())
+
+
     def test_agent_executes_tool_call_then_answers(self) -> None:
         agent = CodingAgent(workspace_root=self.root, auto_approve=True)
         fake_responses = [
@@ -392,6 +543,22 @@ class ExtendedToolsTests(unittest.TestCase):
             "ruff_check",
         }
         self.assertEqual(names, expected)
+
+    def test_explicit_tool_selection_rules(self) -> None:
+        prompt = build_system_prompt(self.root, mode="code")
+
+        self.assertIn("explicitly names a tool", prompt)
+        self.assertIn("Do not call unrelated tools", prompt)
+        self.assertIn("exact file path", prompt)
+        self.assertIn("Respect explicit instructions not to call other tools", prompt)
+
+        schemas = {
+            item["function"]["name"]: item["function"]["description"]
+            for item in TOOL_SCHEMAS
+        }
+        self.assertIn("without first calling list_files", schemas["read_file"])
+        self.assertIn("exact file path", schemas["list_files"])
+        self.assertIn("exact path is already known", schemas["search_text"])
 
     def test_mode_switching_and_cli_flags(self) -> None:
         agent = CodingAgent(workspace_root=self.root, mode="code", config=self.cfg)

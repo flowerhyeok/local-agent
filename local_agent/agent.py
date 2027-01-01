@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import fcntl
 import itertools
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -47,11 +49,45 @@ def load_agent_state(work_dir: Path | None = None) -> str:
 
 
 
-def record_agent_state_change(work_dir: Path | None, tool_name: str, args: dict[str, Any], result: str) -> None:
+def record_agent_state_change(
+    work_dir: Path | None,
+    tool_name: str,
+    args: dict[str, Any],
+    result: str,
+) -> None:
+    """Serialize state updates across processes using an exclusive file lock."""
+    if tool_name not in {"apply_patch", "edit_file", "write_file"}:
+        return
+    if result.startswith(("[오류]", "[취소됨]", "[루프 방지]", "Error:", "User declined")):
+        return
+    if not str(args.get("path", "")).strip():
+        return
+
+    base = work_dir or Path.cwd()
+    state_dir = base / ".local_agent"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    lock_file = state_dir / "state.lock"
+
+    with lock_file.open("a", encoding="utf-8") as lock_handle:
+        fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
+        try:
+            _record_agent_state_change_unlocked(
+                work_dir, tool_name, args, result
+            )
+        finally:
+            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
+
+
+def _record_agent_state_change_unlocked(
+    work_dir: Path | None,
+    tool_name: str,
+    args: dict[str, Any],
+    result: str,
+) -> None:
     """Append touched files and compact progress to .local_agent/state.json after mutations."""
     if tool_name not in {"apply_patch", "edit_file", "write_file"}:
         return
-    if result.startswith(("[오류]", "[취소됨]", "[루프 방지]")):
+    if result.startswith(("[오류]", "[취소됨]", "[루프 방지]", "Error:", "User declined")):
         return
     path = str(args.get("path", "")).strip()
     if not path:
@@ -63,22 +99,50 @@ def record_agent_state_change(work_dir: Path | None, tool_name: str, args: dict[
     try:
         data = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        if state_file.exists():
+            warn(f"상태 파일이 손상되어 기존 파일을 보존합니다: {state_file}")
+            return
         data = {}
     if not isinstance(data, dict):
-        data = {}
+        warn(f"상태 파일 형식이 올바르지 않아 보존합니다: {state_file}")
+        return
 
-    files = [str(x) for x in data.get("files", []) if isinstance(x, str)]
+    raw_files = data.get("files", [])
+    files = (
+        [x for x in raw_files if isinstance(x, str)]
+        if isinstance(raw_files, list)
+        else []
+    )
     if path not in files:
         files.append(path)
     data["files"] = files[-20:]
 
-    done = [str(x) for x in data.get("done", []) if isinstance(x, str)]
+    raw_done = data.get("done", [])
+    done = (
+        [x for x in raw_done if isinstance(x, str)]
+        if isinstance(raw_done, list)
+        else []
+    )
     entry = f"{tool_name}:{path}"
     if entry not in done:
         done.append(entry)
     data["done"] = done[-15:]
 
-    state_file.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    payload = json.dumps(data, ensure_ascii=False, indent=2) + chr(10)
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=state_dir,
+            prefix="state.", suffix=".tmp", delete=False
+        ) as temp_file:
+            temp_path = Path(temp_file.name)
+            temp_file.write(payload)
+            temp_file.flush()
+            os.fsync(temp_file.fileno())
+        os.replace(temp_path, state_file)
+    finally:
+        if temp_path is not None and temp_path.exists():
+            temp_path.unlink()
 
 
 
@@ -341,6 +405,9 @@ class CodingAgent:
                     )
                 else:
                     result = self.tools.dispatch(name, args)
+                    record_agent_state_change(
+                        self.workspace_root, name, args, result
+                    )
                 self.messages.append(
                     {
                         "role": "tool",
