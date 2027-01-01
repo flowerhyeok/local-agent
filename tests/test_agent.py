@@ -247,6 +247,37 @@ class AgentLoopTests(unittest.TestCase):
         self.assertLessEqual(total_chars, 6200)
         self.assertEqual(msgs[3]["content"], original_first_tool)
 
+
+    def test_trim_history_max_total_chars_keeps_state_summary(self) -> None:
+        from local_agent import agent as agent_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state_dir = root / ".local_agent"
+            state_dir.mkdir(parents=True, exist_ok=True)
+            (state_dir / "state.json").write_text(
+                '{"files": ["local_agent/agent.py", "local_agent/tools.py"]}',
+                encoding="utf-8",
+            )
+
+            msgs = [{"role": "system", "content": "sys"}]
+            for i in range(40):
+                msgs.append({"role": "user", "content": f"u{i} " + ("x" * 120)})
+                msgs.append({"role": "assistant", "content": f"a{i}"})
+                msgs.append({"role": "tool", "content": f"t{i} " + ("z" * 1500)})
+
+            trimmed = agent_mod.trim_history(
+                msgs,
+                max_messages=36,
+                workspace_root=root,
+                max_total_chars=6000,
+            )
+            joined = "\n".join(str(m.get("content", "")) for m in trimmed)
+            self.assertIn("[상태 요약 · 최근 수정 파일]", joined)
+            self.assertIn("local_agent/agent.py", joined)
+            total_chars = sum(len(str(m.get("content", ""))) for m in trimmed)
+            self.assertLessEqual(total_chars, 6500)
+
     def test_agent_executes_tool_call_then_answers(self) -> None:
         agent = CodingAgent(workspace_root=self.root, auto_approve=True)
         fake_responses = [
