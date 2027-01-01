@@ -106,6 +106,30 @@ class ToolRunnerTests(unittest.TestCase):
                 self.assertEqual(cmd[:2], ["/usr/bin/ruff", "check"])
                 self.assertNotIn("--fix", cmd)
 
+
+    def test_ruff_check_truncation_and_nonzero_exit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = ToolRunner(Path(tmp), auto_approve=True)
+
+            long_out = "E501 line too long\n" * 400
+            proc_trunc = mock.Mock(returncode=1, stdout=long_out, stderr="")
+            with (
+                mock.patch("local_agent.tools.shutil.which", return_value="/usr/bin/ruff"),
+                mock.patch("local_agent.tools.subprocess.run", return_value=proc_trunc),
+            ):
+                out = runner.ruff_check(".")
+                self.assertIn("ruff check exit 1:", out)
+                self.assertIn("... (truncated)", out)
+                self.assertLessEqual(len(out), 4100)
+
+            proc_err = mock.Mock(returncode=2, stdout="", stderr="bad config")
+            with (
+                mock.patch("local_agent.tools.shutil.which", return_value="/usr/bin/ruff"),
+                mock.patch("local_agent.tools.subprocess.run", return_value=proc_err),
+            ):
+                out = runner.ruff_check(".")
+                self.assertEqual(out, "ruff check exit 2:\nbad config")
+
     def test_read_edit_and_write(self) -> None:
         read_res = self.runner.read_file("src/app.py", start_line=1, end_line=2)
         self.assertIn("L1: def greet(name):", read_res)
