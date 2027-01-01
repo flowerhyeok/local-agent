@@ -97,6 +97,7 @@ def prepare_obsidian_write(
     evidences: list[EvidenceRef] | None = None,
     strict: bool = False,
     require_locator: bool = True,
+    telemetry: SessionTelemetry | None = None,
 ) -> PreparedObsidianWrite:
     """Build final note payload using duplicate detection and wikilinks."""
     plan = plan_obsidian_note(
@@ -105,6 +106,14 @@ def prepare_obsidian_write(
     if evidences is not None:
         decision = evaluate_evidence(evidences, require_locator=require_locator)
         if should_block_decision(decision, strict=strict):
+            if telemetry is not None:
+                telemetry.record(
+                    "guard_block",
+                    ok=False,
+                    tool="prepare_obsidian_write",
+                    error_code="BLOCKED",
+                    duration_ms=0.0,
+                )
             return PreparedObsidianWrite(
                 action="skip",
                 target_path=plan.target_path,
@@ -139,11 +148,20 @@ def prepare_anki_batch(
     evidences: list[EvidenceRef] | None = None,
     strict: bool = False,
     require_locator: bool = True,
+    telemetry: SessionTelemetry | None = None,
 ) -> tuple[list[Flashcard], int]:
     """Deduplicate and normalize flashcard batch before export."""
     if evidences is not None:
         decision = evaluate_evidence(evidences, require_locator=require_locator)
         if should_block_decision(decision, strict=strict):
+            if telemetry is not None:
+                telemetry.record(
+                    "guard_block",
+                    ok=False,
+                    tool="prepare_anki_batch",
+                    error_code="BLOCKED",
+                    duration_ms=0.0,
+                )
             return [], len(cards)
     return deduplicate_flashcards(
         cards,

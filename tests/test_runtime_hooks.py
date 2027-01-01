@@ -114,6 +114,49 @@ class RuntimeHooksTests(unittest.TestCase):
             anki_ok, _ = prepare_anki_batch(cards, evidences=ok_ev, strict=True)
             self.assertEqual(len(anki_ok), 1)
 
+    def test_guard_block_records_telemetry(self) -> None:
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from local_agent.knowledge_guard import EvidenceRef
+        from local_agent.runtime_hooks import prepare_anki_batch, prepare_obsidian_write
+        from local_agent.telemetry import SessionTelemetry
+
+        blocked_ev = [EvidenceRef(source="", locator="", excerpt="")]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            telemetry = SessionTelemetry(
+                session_id="test-guard",
+                mode="default",
+                log_dir=root / "logs",
+            )
+            res = prepare_obsidian_write(
+                root / "vault",
+                "notes/card.md",
+                "body",
+                evidences=blocked_ev,
+                telemetry=telemetry,
+            )
+            self.assertEqual(res.action, "skip")
+
+            cards, skipped = prepare_anki_batch(
+                [{"front": "Q", "back": "A"}],
+                evidences=blocked_ev,
+                telemetry=telemetry,
+            )
+            self.assertEqual(cards, [])
+            self.assertEqual(skipped, 1)
+
+            summary = telemetry.summary()
+            self.assertIn("tool_calls", summary)
+            self.assertIn("tool_failures", summary)
+            log_lines = Path(summary["log_path"]).read_text(encoding="utf-8").splitlines()
+            records = [json.loads(line) for line in log_lines if line.strip()]
+            guard_records = [r for r in records if r.get("event") == "guard_block"]
+            self.assertEqual(len(guard_records), 2)
+            self.assertTrue(all(r.get("error_code") == "BLOCKED" for r in guard_records))
 
 if __name__ == "__main__":
     unittest.main()

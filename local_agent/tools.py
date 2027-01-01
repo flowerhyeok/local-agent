@@ -977,6 +977,33 @@ class ToolRunner:
         return fetch_url_text(url=url, max_chars=max_chars)
 
     def search_obsidian_notes(self, query: str, folder: str = "") -> str:
+        vault = getattr(self.config, "obsidian_vault", None)
+        if vault:
+            try:
+                from local_agent.offline_search import (
+                    OfflineNoteIndex,
+                    index_db_path_for_vault,
+                )
+
+                vault_path = Path(vault)
+                db_path = index_db_path_for_vault(vault_path)
+                index = OfflineNoteIndex(db_path)
+                index.sync_vault(vault_path)
+                hits = index.search(query, limit=8)
+                prefix = folder.strip().strip("/")
+                if prefix:
+                    hits = [
+                        h
+                        for h in hits
+                        if h.source == prefix or h.source.startswith(f"{prefix}/")
+                    ]
+                if hits:
+                    lines = [f"[FTS5] '{query}' 검색 결과 ({len(hits)}건):"]
+                    for h in hits:
+                        lines.append(f"- {h.source} ({h.locator}): {h.excerpt}")
+                    return "\n".join(lines)
+            except Exception:  # noqa: BLE001
+                pass
         return search_obsidian_notes_impl(self.config, query=query, folder=folder)
 
     def save_obsidian_note(
