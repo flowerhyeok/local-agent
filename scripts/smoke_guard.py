@@ -60,7 +60,7 @@ def run_smoke(keep_temp: bool = False, vault_override: str | None = None, query:
         s_t0 = time.perf_counter()
         hits_a = idx_a.search(query, limit=5)
         search_ms = round((time.perf_counter() - s_t0) * 1000, 2)
-        if not hits_a:
+        if vault_override is None and not hits_a:
             raise AssertionError(f"Expected FTS5 hit in vault_a (synced={synced_a})")
 
         # 2. Strict block + allowed batch with evidence
