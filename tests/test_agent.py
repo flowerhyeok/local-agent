@@ -16,8 +16,8 @@ from local_agent.agent import CodingAgent, handle_slash_command, trim_history
 from local_agent.cli import parse_args
 from local_agent.client import strip_thinking_tags
 from local_agent.config import AgentConfig
-from local_agent.tools import TOOL_SCHEMAS, ToolRunner
 from local_agent.modes import build_system_prompt
+from local_agent.tools import TOOL_SCHEMAS, ToolRunner
 from local_agent.web_tools import extract_readable_text, parse_ddg_html_results
 
 
@@ -225,10 +225,170 @@ class ToolRunnerTests(unittest.TestCase):
             self.assertTrue(handle_slash_command(agent, "/rounds 75"))
             self.assertEqual(agent.max_rounds, 75)
 
+    def test_high_risk_command_is_blocked_even_with_auto_approval(self) -> None:
+        self.runner.auto_approve_commands = True
+        with mock.patch("local_agent.tools.subprocess.Popen") as popen:
+            result = self.runner.run_command("rm -rf /")
+        self.assertIn("Blocked run_command: HIGH risk", result)
+        popen.assert_not_called()
+
+    def test_dangerous_command_after_separator_is_blocked(self) -> None:
+        self.runner.auto_approve_commands = True
+        commands = (
+            "echo ok; rm -rf /",
+            "echo ok && sudo rm -rf /",
+            "echo ok | cat; rm -rf /",
+        )
+        with mock.patch("local_agent.tools.subprocess.Popen") as popen:
+            for command in commands:
+                result = self.runner.run_command(command)
+                self.assertIn("Blocked run_command: HIGH risk", result)
+        popen.assert_not_called()
+
+    def test_medium_risk_command_requires_confirmation_each_time(self) -> None:
+        self.runner.auto_approve_commands = True
+        proc = MagicMock()
+        proc.pid = 1234
+        proc.returncode = 0
+        proc.communicate.return_value = ("", "")
+        with (
+            mock.patch("local_agent.tools.confirm_action", return_value="y") as confirm,
+            mock.patch("local_agent.tools.subprocess.Popen", return_value=proc) as popen,
+        ):
+            result = self.runner.run_command("rm -f notes.txt")
+        self.assertIn("Exit code: 0", result)
+        confirm.assert_called_once()
+        popen.assert_called_once()
+        self.assertTrue(self.runner.auto_approve_commands)
+
+    def test_shell_chaining_requires_confirmation(self) -> None:
+        self.runner.auto_approve_commands = True
+        proc = MagicMock()
+        proc.pid = 1234
+        proc.returncode = 0
+        proc.communicate.return_value = ("ok", "")
+        with (
+            mock.patch("local_agent.tools.confirm_action", return_value="y") as confirm,
+            mock.patch("local_agent.tools.subprocess.Popen", return_value=proc),
+        ):
+            result = self.runner.run_command("echo ok && echo second")
+        self.assertIn("Exit code: 0", result)
+        confirm.assert_called_once()
+
     def test_run_command(self) -> None:
-        res = self.runner.run_command("python3 -c \"print('ok')\"")
-        self.assertIn("Exit code: 0", res)
-        self.assertIn("ok", res)
+        proc = MagicMock()
+        proc.pid = 1234
+        proc.returncode = 0
+        proc.communicate.return_value = ("ok\\n", "")
+
+        with (
+            mock.patch("local_agent.tools.confirm_action", return_value="y"),
+            mock.patch("local_agent.tools.subprocess.Popen", return_value=proc) as popen,
+        ):
+            result = self.runner.run_command("echo ok")
+
+        self.assertIn("Exit code: 0", result)
+        self.assertIn("ok", result)
+        self.assertTrue(popen.call_args.kwargs["start_new_session"])
+
+    def test_run_command_requires_separate_approval(self) -> None:
+        with (
+            mock.patch("local_agent.tools.confirm_action", return_value="n") as confirm,
+            mock.patch("local_agent.tools.subprocess.Popen") as popen,
+        ):
+            result = self.runner.run_command("echo blocked")
+
+        self.assertEqual(result, "User declined run_command.")
+        confirm.assert_called_once()
+        popen.assert_not_called()
+
+    def test_run_command_y_approves_once(self) -> None:
+        proc = MagicMock()
+        proc.pid = 1234
+        proc.returncode = 0
+        proc.communicate.return_value = ("ok\\n", "")
+
+        with (
+            mock.patch(
+                "local_agent.tools.confirm_action", side_effect=["y", "n"]
+            ) as confirm,
+            mock.patch(
+                "local_agent.tools.subprocess.Popen", return_value=proc
+            ) as popen,
+        ):
+            first = self.runner.run_command("echo first")
+            second = self.runner.run_command("echo second")
+
+        self.assertIn("Exit code: 0", first)
+        self.assertEqual(second, "User declined run_command.")
+        self.assertEqual(confirm.call_count, 2)
+        self.assertEqual(popen.call_count, 1)
+        self.assertFalse(self.runner.auto_approve_commands)
+
+    def test_run_command_a_approves_commands_for_session(self) -> None:
+        proc = MagicMock()
+        proc.pid = 1234
+        proc.returncode = 0
+        proc.communicate.return_value = ("ok\\n", "")
+
+        with (
+            mock.patch(
+                "local_agent.tools.confirm_action", return_value="a"
+            ) as confirm,
+            mock.patch(
+                "local_agent.tools.subprocess.Popen", return_value=proc
+            ) as popen,
+        ):
+            first = self.runner.run_command("echo first")
+            second = self.runner.run_command("echo second")
+
+        self.assertIn("Exit code: 0", first)
+        self.assertIn("Exit code: 0", second)
+        confirm.assert_called_once()
+        self.assertEqual(popen.call_count, 2)
+        self.assertTrue(self.runner.auto_approve_commands)
+        self.assertTrue(self.runner.auto_approve)
+
+    def test_run_command_timeout_terminates_process_group(self) -> None:
+        proc = MagicMock()
+        proc.pid = 4321
+        proc.communicate.side_effect = [
+            subprocess.TimeoutExpired("sleep", 1),
+            ("", ""),
+        ]
+
+        with (
+            mock.patch("local_agent.tools.confirm_action", return_value="y"),
+            mock.patch("local_agent.tools.subprocess.Popen", return_value=proc),
+            mock.patch("local_agent.tools.os.killpg") as killpg,
+        ):
+            result = self.runner.run_command("sleep 10", timeout=1)
+
+        self.assertIn("timed out after 1s", result)
+        killpg.assert_called_once_with(4321, __import__("signal").SIGTERM)
+        self.assertEqual(proc.communicate.call_count, 2)
+
+    def test_run_command_timeout_escalates_to_sigkill(self) -> None:
+        proc = MagicMock()
+        proc.pid = 4321
+        proc.communicate.side_effect = [
+            subprocess.TimeoutExpired("sleep", 1),
+            subprocess.TimeoutExpired("sleep", 2),
+            ("", ""),
+        ]
+
+        with (
+            mock.patch("local_agent.tools.confirm_action", return_value="y"),
+            mock.patch("local_agent.tools.subprocess.Popen", return_value=proc),
+            mock.patch("local_agent.tools.os.killpg") as killpg,
+        ):
+            result = self.runner.run_command("sleep 10", timeout=1)
+
+        self.assertIn("timed out after 1s", result)
+        self.assertEqual(killpg.call_count, 2)
+        self.assertEqual(killpg.call_args_list[0].args, (4321, __import__("signal").SIGTERM))
+        self.assertEqual(killpg.call_args_list[1].args, (4321, __import__("signal").SIGKILL))
+        self.assertEqual(proc.communicate.call_count, 3)
 
 
 class AgentLoopTests(unittest.TestCase):
@@ -383,8 +543,10 @@ class AgentLoopTests(unittest.TestCase):
 
         for field in ("files", "done"):
             for malformed in malformed_values:
-                with self.subTest(field=field, malformed=malformed):
-                    with tempfile.TemporaryDirectory() as tmp:
+                with (
+                    self.subTest(field=field, malformed=malformed),
+                    tempfile.TemporaryDirectory() as tmp,
+                ):
                         root = Path(tmp)
                         state_dir = root / ".local_agent"
                         state_dir.mkdir()

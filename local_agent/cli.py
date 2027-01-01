@@ -50,7 +50,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "-y",
         "--yes",
         action="store_true",
-        help="파일 수정 및 명령 실행을 확인 없이 자동 승인",
+        help="파일 수정 등 승인 대상 작업을 자동 승인 (셸 명령은 별도 승인)",
     )
     parser.add_argument(
         "-d",

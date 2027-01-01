@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -501,6 +502,53 @@ def _run_git_grep_search(pattern: str, root: Path, target: Path) -> str | None:
         return "(일치 항목 없음)"
     return None
 
+
+def _classify_shell_command(command: str) -> tuple[str, str]:
+    """Conservative shell-command risk classification; not a sandbox."""
+    text = command.strip()
+    if not text:
+        return "HIGH", "빈 명령"
+
+    # Search the entire command string, including commands after ;, && and pipes.
+    critical_patterns = (
+        r"\b(?:mkfs(?:\.\w+)?|newfs(?:_\w+)?)\b",
+        r"\bdiskutil\s+(?:eraseDisk|partitionDisk)\b",
+        r"\bdd\b(?=[\s\S]*?\bof\s*=\s*/dev/)",
+        (
+            r"\brm\b(?=[^\n]*?(?:-[a-zA-Z]*r[a-zA-Z]*|--recursive))"
+            r"(?=[^\n]*?(?:\s/|\s~(?:/|\s|$)|\s\$HOME(?:/|\s|$)))"
+        ),
+        (
+            r"\b(?:rm|mv|cp|chmod|chown|install|tee)\b"
+            r"[\s\S]*?/(?:System|etc|bin|sbin|usr/(?:bin|sbin|lib))(?:/|\b)"
+        ),
+    )
+    for pattern in critical_patterns:
+        if re.search(pattern, text, re.IGNORECASE):
+            return "HIGH", "디스크 초기화·루트 삭제·시스템 경로 변경 가능성"
+
+    medium_patterns = (
+        (r"\bsudo\b", "관리자 권한 사용"),
+        (r"\b(?:rm|mv|chmod|chown)\b", "파일 삭제·이동·권한 변경"),
+        (r"\b(?:launchctl|defaults\s+write)\b", "시스템 또는 사용자 설정 변경"),
+        (r"\b(?:eval|exec)\b", "동적 셸 실행"),
+        (r"\b(?:bash|sh|zsh)\s+-c\b", "중첩 셸 실행"),
+        (r"\b(?:base64|osascript)\b", "인코딩 또는 스크립트 실행"),
+        (r"\bcurl\b[\s\S]*?\|\s*(?:sh|bash|zsh)\b", "다운로드한 스크립트 실행"),
+        (r"[;&|<>]", "셸 연결·파이프·리다이렉션"),
+        (r"`|\$\(", "명령 치환"),
+        (r"\n", "여러 줄 명령"),
+    )
+    reasons = [
+        reason for pattern, reason in medium_patterns
+        if re.search(pattern, text, re.IGNORECASE)
+    ]
+    if reasons:
+        return "MEDIUM", ", ".join(dict.fromkeys(reasons))
+
+    return "LOW", "일반 명령"
+
+
 class ToolRunner:
     """Executes tool calls safely inside a workspace root."""
 
@@ -514,6 +562,8 @@ class ToolRunner:
     ) -> None:
         self.workspace_root = workspace_root.resolve()
         self.auto_approve = auto_approve
+        # Shell commands require their own explicit approval, even with --yes.
+        self.auto_approve_commands = False
         self.config = config or AgentConfig.load()
         self.ollama_base_url = ollama_base_url
         self.ollama_model = ollama_model
@@ -539,6 +589,19 @@ class ToolRunner:
         choice = confirm_action(description)
         if choice == "a":
             self.auto_approve = True
+            return True
+        return choice == "y"
+
+    def _approve_command(
+        self, description: str, force_prompt: bool = False
+    ) -> bool:
+        """Approve commands; elevated-risk commands always require confirmation."""
+        if self.auto_approve_commands and not force_prompt:
+            return True
+        choice = confirm_action(description)
+        if choice == "a":
+            if not force_prompt:
+                self.auto_approve_commands = True
             return True
         return choice == "y"
 
@@ -788,30 +851,63 @@ class ToolRunner:
         return f"ruff check exit {proc.returncode}:\n{output}"
 
     def run_command(self, command: str, timeout: int = 30) -> str:
-        info(f"\n[명령 실행 제안] $ {command}")
-        if not self._approve("이 터미널 명령을 실행할까요?"):
+        risk, reason = _classify_shell_command(command)
+        info(f"\\n[명령 실행 제안] [{risk}] {reason}")
+        info(f"$ {command}")
+
+        if risk == "HIGH":
+            return f"Blocked run_command: HIGH risk ({reason})."
+
+        force_prompt = risk == "MEDIUM"
+        prompt = (
+            f"[{risk}] {reason}. 이 명령을 이번 한 번 실행할까요?"
+            if force_prompt else "이 터미널 명령을 실행할까요?"
+        )
+        if not self._approve_command(prompt, force_prompt=force_prompt):
             return "User declined run_command."
 
+        effective_timeout = max(1, min(int(timeout), 300))
+
         try:
-            proc = subprocess.run(
+            proc = subprocess.Popen(
                 command,
-                check=False,
                 shell=True,
                 cwd=self.workspace_root,
-                capture_output=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 text=True,
-                timeout=max(1, min(int(timeout), 300)),
+                start_new_session=(os.name == "posix"),
             )
+            stdout, stderr = proc.communicate(timeout=effective_timeout)
+
         except subprocess.TimeoutExpired:
-            return f"Error: Command timed out after {timeout}s."
+            if os.name == "posix":
+                try:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+
+                try:
+                    proc.communicate(timeout=2)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    proc.communicate()
+            else:
+                proc.kill()
+                proc.communicate()
+
+            return f"Error: Command timed out after {effective_timeout}s."
 
         output_parts: list[str] = [f"Exit code: {proc.returncode}"]
-        if proc.stdout.strip():
-            output_parts.append(f"STDOUT:\n{_truncate_text(proc.stdout.strip())}")
-        if proc.stderr.strip():
-            output_parts.append(f"STDERR:\n{_truncate_text(proc.stderr.strip())}")
+        if stdout and stdout.strip():
+            output_parts.append(f"STDOUT:\\n{_truncate_text(stdout.strip())}")
+        if stderr and stderr.strip():
+            output_parts.append(f"STDERR:\\n{_truncate_text(stderr.strip())}")
 
-        rendered = "\n".join(output_parts)
+        rendered = "\\n".join(output_parts)
         if proc.returncode == 0:
             print(style("  -> 완료 (exit 0)", DIM))
         else:
