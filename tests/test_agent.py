@@ -429,6 +429,50 @@ class AgentLoopTests(unittest.TestCase):
             self.assertFalse(state_file.exists())
 
 
+    def test_agent_stops_after_max_tool_rounds(self) -> None:
+        import local_agent.agent as agent_mod
+
+        agent = CodingAgent(workspace_root=self.root, auto_approve=True)
+        agent.max_rounds = 1
+
+        fake_response = {
+            "role": "assistant",
+            "content": "",
+            "thinking": "",
+            "tool_calls": [
+                {
+                    "function": {
+                        "name": "read_file",
+                        "arguments": {"path": "hello.txt"},
+                    }
+                }
+            ],
+            "stats": {},
+        }
+
+        with (
+            patch.object(agent.client, "supports_think_off", return_value=True),
+            patch.object(agent.client, "chat", return_value=fake_response) as chat_mock,
+            patch.object(agent.tools, "dispatch", return_value="world\\n") as dispatch_mock,
+            patch.object(agent_mod, "warn") as warn_mock,
+        ):
+            out = agent.run_turn("hello.txt 읽어줘")
+
+        chat_mock.assert_called_once()
+        dispatch_mock.assert_called_once_with(
+            "read_file", {"path": "hello.txt"}
+        )
+        warn_mock.assert_called_once()
+        self.assertIn("최대 횟수(1회)", warn_mock.call_args.args[0])
+        self.assertEqual(out, "")
+        self.assertTrue(
+            any(
+                message.get("role") == "tool"
+                and message.get("content") == "world\\n"
+                for message in agent.messages
+            )
+        )
+
     def test_agent_executes_tool_call_then_answers(self) -> None:
         agent = CodingAgent(workspace_root=self.root, auto_approve=True)
         fake_responses = [
@@ -523,7 +567,7 @@ class ExtendedToolsTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def test_all_13_tool_schemas_registered(self) -> None:
+    def test_all_15_tool_schemas_registered(self) -> None:
         names = {s["function"]["name"] for s in TOOL_SCHEMAS}
         expected = {
             "list_files",
