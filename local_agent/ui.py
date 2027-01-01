@@ -41,7 +41,9 @@ def success(msg: str) -> None:
     print(style(msg, GREEN))
 
 
-def print_diff(old_text: str, new_text: str, filename: str, max_lines: int = 80) -> None:
+def print_diff(
+    old_text: str, new_text: str, filename: str, max_lines: int = 80
+) -> None:
     diff = list(
         difflib.unified_diff(
             old_text.splitlines(),
@@ -73,7 +75,11 @@ def confirm_action(prompt_text: str) -> str:
     """Ask user to approve an action: 'y' (once), 'a' (always this session), 'n' (deny)."""
     while True:
         try:
-            ans = input(style(f"{prompt_text} [y/n/a(항상 허용)]: ", YELLOW, BOLD)).strip().lower()
+            ans = (
+                input(style(f"{prompt_text} [y/n/a(항상 허용)]: ", YELLOW, BOLD))
+                .strip()
+                .lower()
+            )
         except (EOFError, KeyboardInterrupt):
             print()
             return "n"

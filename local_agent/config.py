@@ -108,5 +108,7 @@ class AgentConfig:
             "sd_model": self.sd_model,
             "unload_ollama_for_image": self.unload_ollama_for_image,
         }
-        config_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        config_path.write_text(
+            json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
         return config_path

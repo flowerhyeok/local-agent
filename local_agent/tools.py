@@ -31,6 +31,7 @@ def _coerce_int_arg(value: Any, default: int) -> int:
     except (TypeError, ValueError):
         return default
 
+
 IGNORE_DIRS = {
     ".git",
     ".hg",
@@ -60,9 +61,18 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "작업 폴더 기준 상대 경로"},
-                    "old_text": {"type": "string", "description": "기존 파일에서 고유하게 매칭되는 원본 블록"},
-                    "new_text": {"type": "string", "description": "대체할 새 코드 블록"},
+                    "path": {
+                        "type": "string",
+                        "description": "작업 폴더 기준 상대 경로",
+                    },
+                    "old_text": {
+                        "type": "string",
+                        "description": "기존 파일에서 고유하게 매칭되는 원본 블록",
+                    },
+                    "new_text": {
+                        "type": "string",
+                        "description": "대체할 새 코드 블록",
+                    },
                 },
                 "required": ["path", "old_text", "new_text"],
             },
@@ -431,7 +441,6 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             },
         },
     },
-
 ]
 
 
@@ -442,7 +451,6 @@ def _truncate_text(text: str, max_chars: int = MAX_CMD_OUTPUT_CHARS) -> str:
     tail = max_chars - head
     omitted = len(text) - max_chars
     return f"{text[:head]}\n... [{omitted} chars omitted] ...\n{text[-tail:]}"
-
 
 
 def _format_search_matches(lines: list[str], limit: int = 80) -> str:
@@ -462,7 +470,16 @@ def _run_rg_search(pattern: str, root: Path, target: Path) -> str | None:
     rel_target = "." if target == root else str(target.relative_to(root))
     try:
         proc = subprocess.run(
-            [rg, "-n", "--no-heading", "--smart-case", "--max-count", "200", pattern, rel_target],
+            [
+                rg,
+                "-n",
+                "--no-heading",
+                "--smart-case",
+                "--max-count",
+                "200",
+                pattern,
+                rel_target,
+            ],
             cwd=root,
             check=False,
             capture_output=True,
@@ -540,7 +557,8 @@ def _classify_shell_command(command: str) -> tuple[str, str]:
         (r"\n", "여러 줄 명령"),
     )
     reasons = [
-        reason for pattern, reason in medium_patterns
+        reason
+        for pattern, reason in medium_patterns
         if re.search(pattern, text, re.IGNORECASE)
     ]
     if reasons:
@@ -592,9 +610,7 @@ class ToolRunner:
             return True
         return choice == "y"
 
-    def _approve_command(
-        self, description: str, force_prompt: bool = False
-    ) -> bool:
+    def _approve_command(self, description: str, force_prompt: bool = False) -> bool:
         """Approve commands; elevated-risk commands always require confirmation."""
         if self.auto_approve_commands and not force_prompt:
             return True
@@ -650,7 +666,9 @@ class ToolRunner:
         for root, dirs, files in os.walk(target):
             root_path = Path(root)
             depth = len(root_path.parts) - base_depth
-            dirs[:] = sorted(d for d in dirs if d not in IGNORE_DIRS and not d.startswith("."))
+            dirs[:] = sorted(
+                d for d in dirs if d not in IGNORE_DIRS and not d.startswith(".")
+            )
             if depth >= max_depth:
                 dirs[:] = []
 
@@ -672,7 +690,11 @@ class ToolRunner:
 
         if not entries:
             return "(empty directory)"
-        suffix = f"\n... (capped at {MAX_LIST_ENTRIES} entries)" if len(entries) >= MAX_LIST_ENTRIES else ""
+        suffix = (
+            f"\n... (capped at {MAX_LIST_ENTRIES} entries)"
+            if len(entries) >= MAX_LIST_ENTRIES
+            else ""
+        )
         return "\n".join(entries) + suffix
 
     def search_text(self, pattern: str, path: str = ".") -> str:
@@ -690,7 +712,11 @@ class ToolRunner:
         except re.error as exc:
             return f"오류: 잘못된 정규식: {exc}"
         matches: list[str] = []
-        files = [target] if target.is_file() else sorted(p for p in target.rglob("*") if p.is_file())
+        files = (
+            [target]
+            if target.is_file()
+            else sorted(p for p in target.rglob("*") if p.is_file())
+        )
         for file_path in files:
             rel = str(file_path.relative_to(self.workspace_root))
             if rel.startswith((".git/", ".local_agent/", "__pycache__/")):
@@ -706,7 +732,9 @@ class ToolRunner:
                         return _format_search_matches(matches)
         return _format_search_matches(matches)
 
-    def read_file(self, path: str, start_line: int = 1, end_line: int | None = None) -> str:
+    def read_file(
+        self, path: str, start_line: int = 1, end_line: int | None = None
+    ) -> str:
         target = self._resolve_path(path)
         if not target.exists() or not target.is_file():
             return f"Error: File not found: {path}"
@@ -746,10 +774,11 @@ class ToolRunner:
 
         actual_end = min(end, total)
         body = "\n".join(
-            f"L{idx}: {line}"
-            for idx, line in enumerate(selected, start=start)
+            f"L{idx}: {line}" for idx, line in enumerate(selected, start=start)
         )
-        header = f"File: {self._rel_str(target)} (lines {start}-{actual_end} of {total})"
+        header = (
+            f"File: {self._rel_str(target)} (lines {start}-{actual_end} of {total})"
+        )
         return f"{header}\n{body}"
 
     def write_file(self, path: str, content: str) -> str:
@@ -772,7 +801,11 @@ class ToolRunner:
 
     def apply_patch(self, path: str, old_text: str, new_text: str) -> str:
         """Replace an exact anchor block inside work_dir (safer than full rewrite)."""
-        root = getattr(self, "workspace_root", getattr(self, "work_dir", getattr(self, "root", Path("."))))
+        root = getattr(
+            self,
+            "workspace_root",
+            getattr(self, "work_dir", getattr(self, "root", Path("."))),
+        )
         target = (Path(root) / path).resolve()
         root_resolved = Path(root).resolve()
         if root_resolved not in target.parents and target != root_resolved:
@@ -830,7 +863,11 @@ class ToolRunner:
         rel_target = "." if target == self.workspace_root else self._rel_str(target)
 
         ruff_bin = shutil.which("ruff")
-        cmd = [ruff_bin, "check", rel_target] if ruff_bin else [sys.executable, "-m", "ruff", "check", rel_target]
+        cmd = (
+            [ruff_bin, "check", rel_target]
+            if ruff_bin
+            else [sys.executable, "-m", "ruff", "check", rel_target]
+        )
         try:
             proc = subprocess.run(
                 cmd,
@@ -861,7 +898,8 @@ class ToolRunner:
         force_prompt = risk == "MEDIUM"
         prompt = (
             f"[{risk}] {reason}. 이 명령을 이번 한 번 실행할까요?"
-            if force_prompt else "이 터미널 명령을 실행할까요?"
+            if force_prompt
+            else "이 터미널 명령을 실행할까요?"
         )
         if not self._approve_command(prompt, force_prompt=force_prompt):
             return "User declined run_command."

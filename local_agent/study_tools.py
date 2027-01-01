@@ -31,7 +31,9 @@ def _resolve_in_dir(base_dir: Path, rel_path: str) -> Path:
     try:
         candidate.relative_to(root)
     except ValueError as exc:
-        raise ValueError(f"접근 거부: '{rel_path}' 는 허용 폴더({root}) 바깥입니다.") from exc
+        raise ValueError(
+            f"접근 거부: '{rel_path}' 는 허용 폴더({root}) 바깥입니다."
+        ) from exc
     return candidate
 
 
@@ -66,7 +68,9 @@ def search_obsidian_notes(config: AgentConfig, query: str, folder: str = "") -> 
                     matches.append(f"... (capped at {MAX_OBSIDIAN_MATCHES} matches)")
                     return "\n".join(matches)
 
-    return "\n".join(matches) if matches else "No matching notes found in Obsidian vault."
+    return (
+        "\n".join(matches) if matches else "No matching notes found in Obsidian vault."
+    )
 
 
 def save_obsidian_note(
@@ -101,7 +105,11 @@ def save_obsidian_note(
     fm_lines.append("---")
     full_text = "\n".join(fm_lines) + f"\n\n# {title.strip()}\n\n{content.strip()}\n"
 
-    old_text = target_file.read_text(encoding="utf-8", errors="replace") if target_file.is_file() else ""
+    old_text = (
+        target_file.read_text(encoding="utf-8", errors="replace")
+        if target_file.is_file()
+        else ""
+    )
     rel_display = str(target_file.relative_to(vault))
     info(f"\n[Obsidian 노트 저장 제안] {target_file}")
     print_diff(old_text, full_text, rel_display)
@@ -173,8 +181,6 @@ def _write_anki_tsv(staging_dir: Path, stem: str, cards: list[dict[str, str]]) -
     return tsv_path
 
 
-
-
 def _dedupe_anki_cards(
     cards: list[dict[str, str]],
     deck: str,
@@ -216,7 +222,11 @@ def create_anki_cards(
     normalized = _dedupe_anki_cards(normalized, target_deck)
     if not normalized:
         return "Error: Provide at least one card with non-empty 'front' and 'back'."
-    tag_list = [str(t).strip() for t in (tags or ["auto_draft", "local_agent"]) if str(t).strip()]
+    tag_list = [
+        str(t).strip()
+        for t in (tags or ["auto_draft", "local_agent"])
+        if str(t).strip()
+    ]
 
     info(f"\n[Anki 카드 {len(normalized)}개 생성 제안] 덱: {target_deck}")
     for idx, card in enumerate(normalized[:5], start=1):
@@ -227,12 +237,12 @@ def create_anki_cards(
     if not approve_fn(f"Anki 카드 {len(normalized)}개를 추가(또는 TSV 저장)할까요?"):
         return "User declined create_anki_cards."
 
-    ok, detail = _push_anki_connect(config.anki_connect_url, target_deck, normalized, tag_list)
+    ok, detail = _push_anki_connect(
+        config.anki_connect_url, target_deck, normalized, tag_list
+    )
     if ok:
         return f"Added {len(normalized)} cards to Anki deck '{target_deck}' via AnkiConnect."
 
     stem = filename_stem.strip() or f"cards_{date.today().isoformat()}"
     tsv_path = _write_anki_tsv(config.anki_staging_dir.expanduser(), stem, normalized)
-    return (
-        f"AnkiConnect unreachable ({detail}); saved {len(normalized)} cards as TSV: {tsv_path}"
-    )
+    return f"AnkiConnect unreachable ({detail}); saved {len(normalized)} cards as TSV: {tsv_path}"

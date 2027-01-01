@@ -62,7 +62,7 @@ def describe_image_backends(config: AgentConfig) -> str:
         "    2. Draw Things 설정에서 'HTTP API Server' 켜기 (기본 포트 7860)",
         "  방법 B [가장 가벼움 - stable-diffusion.cpp CLI]:",
         "    1. sd-cli 설치 및 경량 GGUF/safetensors 모델 파일 준비",
-        "    2. ~/.config/local-agent/config.json 에 \"sd_bin\" 과 \"sd_model\" 경로 저장",
+        '    2. ~/.config/local-agent/config.json 에 "sd_bin" 과 "sd_model" 경로 저장',
     ]
     return "\n".join(lines)
 
@@ -103,16 +103,20 @@ def _probe_mcp_endpoint(url: str | None = None) -> bool:
         return False
     req = urllib.request.Request(
         target,
-        data=json.dumps({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": os.getenv("DRAW_THINGS_MCP_PROTOCOL_VERSION", "2025-11-25"),
-                "capabilities": {},
-                "clientInfo": {"name": "local-agent", "version": "0.1.0"},
-            },
-        }).encode("utf-8"),
+        data=json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": os.getenv(
+                        "DRAW_THINGS_MCP_PROTOCOL_VERSION", "2025-11-25"
+                    ),
+                    "capabilities": {},
+                    "clientInfo": {"name": "local-agent", "version": "0.1.0"},
+                },
+            }
+        ).encode("utf-8"),
         headers={
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
@@ -121,8 +125,12 @@ def _probe_mcp_endpoint(url: str | None = None) -> bool:
     )
     try:
         with urllib.request.urlopen(req, timeout=2) as resp:
-            status = getattr(resp, 'status', None)
-            return isinstance(status, int) and not isinstance(status, bool) and 200 <= status < 400
+            status = getattr(resp, "status", None)
+            return (
+                isinstance(status, int)
+                and not isinstance(status, bool)
+                and 200 <= status < 400
+            )
     except urllib.error.HTTPError as exc:
         exc.close()
         return False
@@ -175,7 +183,10 @@ def _try_drawthings_mcp(
 
 
 def _default_output_path(prompt: str) -> str:
-    slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", prompt.strip().lower()).strip("_")[:32] or "image"
+    slug = (
+        re.sub(r"[^a-zA-Z0-9_-]+", "_", prompt.strip().lower()).strip("_")[:32]
+        or "image"
+    )
     return f"generated_images/{int(time.time())}_{slug}.png"
 
 
@@ -278,7 +289,9 @@ def generate_offline_image(
 ) -> str:
     """Generate an image strictly offline using sd-cli or local Draw Things / A1111 API."""
 
-    media_dir = Path(os.getenv("LOCAL_AGENT_MEDIA_DIR", str(Path.home() / "local-agent-outputs"))).expanduser()
+    media_dir = Path(
+        os.getenv("LOCAL_AGENT_MEDIA_DIR", str(Path.home() / "local-agent-outputs"))
+    ).expanduser()
     media_dir.mkdir(parents=True, exist_ok=True)
     if output_path:
         output_path = str(media_dir / Path(output_path).name)
@@ -315,7 +328,9 @@ def generate_offline_image(
     sd_seed = int(seed)
 
     rel_disp = rel_str(target_file) if target_file.exists() else rel_target
-    info(f"\n[오프라인 이미지 생성 제안] {rel_disp} ({w}x{h}, steps={st})\n  prompt: {cleaned_prompt}")
+    info(
+        f"\n[오프라인 이미지 생성 제안] {rel_disp} ({w}x{h}, steps={st})\n  prompt: {cleaned_prompt}"
+    )
     if not approve_fn(f"'{rel_disp}' 이미지를 로컬에서 생성할까요?"):
         return "User declined generate_image."
 
@@ -323,7 +338,9 @@ def generate_offline_image(
         _unload_ollama_model(ollama_base_url, ollama_model)
 
     if mcp_up:
-        media_dir = Path(os.getenv('LOCAL_AGENT_MEDIA_DIR', str(Path.home() / 'local-agent-outputs'))).expanduser()
+        media_dir = Path(
+            os.getenv("LOCAL_AGENT_MEDIA_DIR", str(Path.home() / "local-agent-outputs"))
+        ).expanduser()
         media_dir.mkdir(parents=True, exist_ok=True)
         target_file = media_dir / target_file.name
         mcp_result = _try_drawthings_mcp(

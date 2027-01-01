@@ -18,11 +18,12 @@ from .modes import IDENTITY_GUARD, VALID_MODES, build_system_prompt, normalize_m
 from .tools import TOOL_SCHEMAS, ToolRunner
 from .ui import BOLD, CYAN, DIM, GREEN, error, info, style, success, warn
 
-MAX_TOOL_ROUNDS = int(os.getenv("LOCAL_AGENT_MAX_TOOL_ROUNDS", "40"))  # <= 0 means unlimited
+MAX_TOOL_ROUNDS = int(
+    os.getenv("LOCAL_AGENT_MAX_TOOL_ROUNDS", "40")
+)  # <= 0 means unlimited
 MAX_HISTORY_MESSAGES = int(os.getenv("LOCAL_AGENT_MAX_HISTORY", "36"))
 MAX_OLD_TOOL_RESULT_CHARS = 500
 MAX_HISTORY_CHARS = int(os.getenv("LOCAL_AGENT_MAX_HISTORY_CHARS", "6000"))
-
 
 
 def load_agent_state(work_dir: Path | None = None) -> str:
@@ -48,7 +49,6 @@ def load_agent_state(work_dir: Path | None = None) -> str:
     return "\n".join(parts)
 
 
-
 def record_agent_state_change(
     work_dir: Path | None,
     tool_name: str,
@@ -58,7 +58,9 @@ def record_agent_state_change(
     """Serialize state updates across processes using an exclusive file lock."""
     if tool_name not in {"apply_patch", "edit_file", "write_file"}:
         return
-    if result.startswith(("[오류]", "[취소됨]", "[루프 방지]", "Error:", "User declined")):
+    if result.startswith(
+        ("[오류]", "[취소됨]", "[루프 방지]", "Error:", "User declined")
+    ):
         return
     if not str(args.get("path", "")).strip():
         return
@@ -71,9 +73,7 @@ def record_agent_state_change(
     with lock_file.open("a", encoding="utf-8") as lock_handle:
         fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
         try:
-            _record_agent_state_change_unlocked(
-                work_dir, tool_name, args, result
-            )
+            _record_agent_state_change_unlocked(work_dir, tool_name, args, result)
         finally:
             fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
 
@@ -87,7 +87,9 @@ def _record_agent_state_change_unlocked(
     """Append touched files and compact progress to .local_agent/state.json after mutations."""
     if tool_name not in {"apply_patch", "edit_file", "write_file"}:
         return
-    if result.startswith(("[오류]", "[취소됨]", "[루프 방지]", "Error:", "User declined")):
+    if result.startswith(
+        ("[오류]", "[취소됨]", "[루프 방지]", "Error:", "User declined")
+    ):
         return
     path = str(args.get("path", "")).strip()
     if not path:
@@ -97,7 +99,11 @@ def _record_agent_state_change_unlocked(
     state_dir.mkdir(parents=True, exist_ok=True)
     state_file = state_dir / "state.json"
     try:
-        data = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
+        data = (
+            json.loads(state_file.read_text(encoding="utf-8"))
+            if state_file.exists()
+            else {}
+        )
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         if state_file.exists():
             warn(f"상태 파일이 손상되어 기존 파일을 보존합니다: {state_file}")
@@ -132,8 +138,12 @@ def _record_agent_state_change_unlocked(
     temp_path = None
     try:
         with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=state_dir,
-            prefix="state.", suffix=".tmp", delete=False
+            mode="w",
+            encoding="utf-8",
+            dir=state_dir,
+            prefix="state.",
+            suffix=".tmp",
+            delete=False,
         ) as temp_file:
             temp_path = Path(temp_file.name)
             temp_file.write(payload)
@@ -143,7 +153,6 @@ def _record_agent_state_change_unlocked(
     finally:
         if temp_path is not None and temp_path.exists():
             temp_path.unlink()
-
 
 
 def _build_state_summary(workspace_root: Path | None) -> str:
@@ -178,6 +187,7 @@ def _build_state_summary(workspace_root: Path | None) -> str:
         return ""
     return "[상태 요약 · 최근 수정 파일] " + ", ".join(paths)
 
+
 def trim_history(
     messages: list[dict[str, Any]],
     max_messages: int = MAX_HISTORY_MESSAGES,
@@ -205,14 +215,17 @@ def trim_history(
             if len(content) > MAX_OLD_TOOL_RESULT_CHARS:
                 msg = {
                     **msg,
-                    "content": content[:MAX_OLD_TOOL_RESULT_CHARS] + "\n... [earlier tool output compacted]",
+                    "content": content[:MAX_OLD_TOOL_RESULT_CHARS]
+                    + "\n... [earlier tool output compacted]",
                 }
         compacted.append(msg)
 
     summary = _build_state_summary(workspace_root)
     if summary and compacted:
         head = dict(compacted[0])
-        if head.get("role") == "system" and "[상태 요약 · 최근 수정 파일]" not in str(head.get("content", "")):
+        if head.get("role") == "system" and "[상태 요약 · 최근 수정 파일]" not in str(
+            head.get("content", "")
+        ):
             head["content"] = f"{head.get('content', '')}\n{summary}".strip()
             compacted = [head, *compacted[1:]]
     total_chars = sum(len(str(m.get("content", ""))) for m in compacted)
@@ -224,7 +237,9 @@ def trim_history(
                 continue
             content = str(msg.get("content", ""))
             if len(content) > 160:
-                reduced = content[:160] + "\n... [tool output trimmed for context budget]"
+                reduced = (
+                    content[:160] + "\n... [tool output trimmed for context budget]"
+                )
                 copied = dict(msg)
                 copied["content"] = reduced
                 compacted[i] = copied
@@ -275,7 +290,8 @@ class CodingAgent:
         self.messages: list[dict[str, Any]] = [
             {
                 "role": "system",
-                "content": f"{IDENTITY_GUARD}\n" + build_system_prompt(
+                "content": f"{IDENTITY_GUARD}\n"
+                + build_system_prompt(
                     self.workspace_root,
                     mode=self.mode,
                     vault_dir=self.config.obsidian_vault,
@@ -300,7 +316,8 @@ class CodingAgent:
         self.messages = [
             {
                 "role": "system",
-                "content": f"{IDENTITY_GUARD}\n" + build_system_prompt(
+                "content": f"{IDENTITY_GUARD}\n"
+                + build_system_prompt(
                     self.workspace_root,
                     mode=self.mode,
                     vault_dir=self.config.obsidian_vault,
@@ -319,10 +336,10 @@ class CodingAgent:
             # stays separated in `message.thinking` instead of leaking into `content`.
             api_think = True
 
-        state_ctx = load_agent_state(getattr(self.tools, 'work_dir', None))
+        state_ctx = load_agent_state(getattr(self.tools, "work_dir", None))
         if state_ctx:
-            self.messages.append({'role': 'system', 'content': state_ctx})
-        eff_rounds = getattr(self, 'max_rounds', MAX_TOOL_ROUNDS)
+            self.messages.append({"role": "system", "content": state_ctx})
+        eff_rounds = getattr(self, "max_rounds", MAX_TOOL_ROUNDS)
         round_iter = itertools.count() if eff_rounds <= 0 else range(eff_rounds)
         last_sig: tuple[str, str] | None = None
         repeat_count = 0
@@ -405,9 +422,7 @@ class CodingAgent:
                     )
                 else:
                     result = self.tools.dispatch(name, args)
-                    record_agent_state_change(
-                        self.workspace_root, name, args, result
-                    )
+                    record_agent_state_change(self.workspace_root, name, args, result)
                 self.messages.append(
                     {
                         "role": "tool",
@@ -415,10 +430,14 @@ class CodingAgent:
                         "content": result,
                     }
                 )
-            self.messages = trim_history(self.messages, workspace_root=self.workspace_root)
+            self.messages = trim_history(
+                self.messages, workspace_root=self.workspace_root
+            )
 
             if eff_rounds > 0 and round_idx == eff_rounds - 1:
-                warn(f"\n도구 호출 최대 횟수({eff_rounds}회)에 도달해 현재 턴을 마칩니다.")
+                warn(
+                    f"\n도구 호출 최대 횟수({eff_rounds}회)에 도달해 현재 턴을 마칩니다."
+                )
 
         return final_text
 
@@ -547,7 +566,9 @@ def run_repl(agent: CodingAgent) -> int:
     except ImportError:
         pass
 
-    print(style("\n=== Local AI Agent (Offline Ollama + Modular Tools) ===", BOLD, GREEN))
+    print(
+        style("\n=== Local AI Agent (Offline Ollama + Modular Tools) ===", BOLD, GREEN)
+    )
     print(
         style(
             f"작업 폴더: {agent.workspace_root}\n"
@@ -561,7 +582,9 @@ def run_repl(agent: CodingAgent) -> int:
         models = agent.client.list_models()
         names = {m.get("name") for m in models}
         if agent.model not in names and f"{agent.model}:latest" not in names:
-            warn(f"주의: '{agent.model}' 모델이 로컬 목록에 없습니다. (/models 로 확인)")
+            warn(
+                f"주의: '{agent.model}' 모델이 로컬 목록에 없습니다. (/models 로 확인)"
+            )
     except OllamaError as exc:
         warn(str(exc))
 

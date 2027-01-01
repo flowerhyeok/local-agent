@@ -43,7 +43,6 @@ class ToolRunnerTests(unittest.TestCase):
         found = self.runner.search_text("greet")
         self.assertIn("src/app.py:1:", found)
 
-
     def test_search_text_rg_git_grep_and_python_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -53,10 +52,17 @@ class ToolRunnerTests(unittest.TestCase):
             runner = ToolRunner(root, auto_approve=True)
 
             # 1. rg 우선 경로
-            rg_proc = mock.Mock(returncode=0, stdout="src/mod.py:1:def needle():\n", stderr="")
+            rg_proc = mock.Mock(
+                returncode=0, stdout="src/mod.py:1:def needle():\n", stderr=""
+            )
             with (
-                mock.patch("local_agent.tools.shutil.which", side_effect=lambda name: f"/usr/bin/{name}"),
-                mock.patch("local_agent.tools.subprocess.run", return_value=rg_proc) as run_mock,
+                mock.patch(
+                    "local_agent.tools.shutil.which",
+                    side_effect=lambda name: f"/usr/bin/{name}",
+                ),
+                mock.patch(
+                    "local_agent.tools.subprocess.run", return_value=rg_proc
+                ) as run_mock,
             ):
                 out = runner.search_text("needle")
                 self.assertIn("needle", out)
@@ -64,7 +70,9 @@ class ToolRunnerTests(unittest.TestCase):
 
             # 2. rg 실패 -> git grep 폴백
             (root / ".git").mkdir()
-            git_proc = mock.Mock(returncode=0, stdout="src/mod.py:1:def needle():\n", stderr="")
+            git_proc = mock.Mock(
+                returncode=0, stdout="src/mod.py:1:def needle():\n", stderr=""
+            )
 
             def _side_effect(cmd, **_kwargs):
                 if cmd[0].endswith("rg"):
@@ -72,8 +80,13 @@ class ToolRunnerTests(unittest.TestCase):
                 return git_proc
 
             with (
-                mock.patch("local_agent.tools.shutil.which", side_effect=lambda name: f"/usr/bin/{name}"),
-                mock.patch("local_agent.tools.subprocess.run", side_effect=_side_effect),
+                mock.patch(
+                    "local_agent.tools.shutil.which",
+                    side_effect=lambda name: f"/usr/bin/{name}",
+                ),
+                mock.patch(
+                    "local_agent.tools.subprocess.run", side_effect=_side_effect
+                ),
             ):
                 out = runner.search_text("needle")
                 self.assertIn("needle", out)
@@ -81,11 +94,13 @@ class ToolRunnerTests(unittest.TestCase):
             # 3. 둘 다 불가 -> Python 순회 안전망
             with (
                 mock.patch("local_agent.tools.shutil.which", return_value=None),
-                mock.patch("local_agent.tools.subprocess.run", side_effect=AssertionError("should not run")),
+                mock.patch(
+                    "local_agent.tools.subprocess.run",
+                    side_effect=AssertionError("should not run"),
+                ),
             ):
                 out = runner.search_text("needle")
                 self.assertIn("src/mod.py:1:", out)
-
 
     def test_ruff_check_read_only_and_missing_path(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -96,8 +111,12 @@ class ToolRunnerTests(unittest.TestCase):
 
             proc = mock.Mock(returncode=0, stdout="All checks passed!\n", stderr="")
             with (
-                mock.patch("local_agent.tools.shutil.which", return_value="/usr/bin/ruff"),
-                mock.patch("local_agent.tools.subprocess.run", return_value=proc) as run_mock,
+                mock.patch(
+                    "local_agent.tools.shutil.which", return_value="/usr/bin/ruff"
+                ),
+                mock.patch(
+                    "local_agent.tools.subprocess.run", return_value=proc
+                ) as run_mock,
             ):
                 out = runner.ruff_check(".")
                 self.assertEqual(out, "All checks passed!")
@@ -107,7 +126,6 @@ class ToolRunnerTests(unittest.TestCase):
                 self.assertEqual(cmd[:2], ["/usr/bin/ruff", "check"])
                 self.assertNotIn("--fix", cmd)
 
-
     def test_ruff_check_truncation_and_nonzero_exit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             runner = ToolRunner(Path(tmp), auto_approve=True)
@@ -115,7 +133,9 @@ class ToolRunnerTests(unittest.TestCase):
             long_out = "E501 line too long\n" * 400
             proc_trunc = mock.Mock(returncode=1, stdout=long_out, stderr="")
             with (
-                mock.patch("local_agent.tools.shutil.which", return_value="/usr/bin/ruff"),
+                mock.patch(
+                    "local_agent.tools.shutil.which", return_value="/usr/bin/ruff"
+                ),
                 mock.patch("local_agent.tools.subprocess.run", return_value=proc_trunc),
             ):
                 out = runner.ruff_check(".")
@@ -125,7 +145,9 @@ class ToolRunnerTests(unittest.TestCase):
 
             proc_err = mock.Mock(returncode=2, stdout="", stderr="bad config")
             with (
-                mock.patch("local_agent.tools.shutil.which", return_value="/usr/bin/ruff"),
+                mock.patch(
+                    "local_agent.tools.shutil.which", return_value="/usr/bin/ruff"
+                ),
                 mock.patch("local_agent.tools.subprocess.run", return_value=proc_err),
             ):
                 out = runner.ruff_check(".")
@@ -137,7 +159,9 @@ class ToolRunnerTests(unittest.TestCase):
 
         edit_res = self.runner.edit_file("src/app.py", "Hello", "Hi")
         self.assertIn("Successfully edited", edit_res)
-        self.assertIn("Hi, {name}", (self.root / "src" / "app.py").read_text(encoding="utf-8"))
+        self.assertIn(
+            "Hi, {name}", (self.root / "src" / "app.py").read_text(encoding="utf-8")
+        )
 
         write_res = self.runner.write_file("notes/todo.txt", "line1\nline2\n")
         self.assertIn("Successfully wrote", write_res)
@@ -189,7 +213,6 @@ class ToolRunnerTests(unittest.TestCase):
         res = self.runner.dispatch("read_file", {"path": "../secret.txt"})
         self.assertIn("접근 거부", res)
 
-
     def test_apply_patch_and_state_helpers(self) -> None:
         import tempfile
 
@@ -217,7 +240,9 @@ class ToolRunnerTests(unittest.TestCase):
             self.assertIn("완료", out)
             self.assertIn("x * 2", target.read_text(encoding="utf-8"))
 
-            record_agent_state_change(base_dir, "apply_patch", {"path": "sample.py"}, out)
+            record_agent_state_change(
+                base_dir, "apply_patch", {"path": "sample.py"}, out
+            )
             state_text = load_agent_state(base_dir)
             self.assertIn("sample.py", state_text)
 
@@ -253,7 +278,9 @@ class ToolRunnerTests(unittest.TestCase):
         proc.communicate.return_value = ("", "")
         with (
             mock.patch("local_agent.tools.confirm_action", return_value="y") as confirm,
-            mock.patch("local_agent.tools.subprocess.Popen", return_value=proc) as popen,
+            mock.patch(
+                "local_agent.tools.subprocess.Popen", return_value=proc
+            ) as popen,
         ):
             result = self.runner.run_command("rm -f notes.txt")
         self.assertIn("Exit code: 0", result)
@@ -283,7 +310,9 @@ class ToolRunnerTests(unittest.TestCase):
 
         with (
             mock.patch("local_agent.tools.confirm_action", return_value="y"),
-            mock.patch("local_agent.tools.subprocess.Popen", return_value=proc) as popen,
+            mock.patch(
+                "local_agent.tools.subprocess.Popen", return_value=proc
+            ) as popen,
         ):
             result = self.runner.run_command("echo ok")
 
@@ -332,9 +361,7 @@ class ToolRunnerTests(unittest.TestCase):
         proc.communicate.return_value = ("ok\\n", "")
 
         with (
-            mock.patch(
-                "local_agent.tools.confirm_action", return_value="a"
-            ) as confirm,
+            mock.patch("local_agent.tools.confirm_action", return_value="a") as confirm,
             mock.patch(
                 "local_agent.tools.subprocess.Popen", return_value=proc
             ) as popen,
@@ -386,8 +413,12 @@ class ToolRunnerTests(unittest.TestCase):
 
         self.assertIn("timed out after 1s", result)
         self.assertEqual(killpg.call_count, 2)
-        self.assertEqual(killpg.call_args_list[0].args, (4321, __import__("signal").SIGTERM))
-        self.assertEqual(killpg.call_args_list[1].args, (4321, __import__("signal").SIGKILL))
+        self.assertEqual(
+            killpg.call_args_list[0].args, (4321, __import__("signal").SIGTERM)
+        )
+        self.assertEqual(
+            killpg.call_args_list[1].args, (4321, __import__("signal").SIGKILL)
+        )
         self.assertEqual(proc.communicate.call_count, 3)
 
 
@@ -404,14 +435,17 @@ class AgentLoopTests(unittest.TestCase):
         msgs = [{"role": "system", "content": "sys"}]
         for i in range(12):
             msgs.append({"role": "user", "content": f"u{i}"})
-            msgs.append({"role": "tool", "tool_name": "read_file", "content": "x" * 1000})
+            msgs.append(
+                {"role": "tool", "tool_name": "read_file", "content": "x" * 1000}
+            )
         trimmed = trim_history(msgs, max_messages=10)
         self.assertEqual(trimmed[0]["role"], "system")
         self.assertLessEqual(len(trimmed), 11)
         self.assertIn("compacted", trimmed[2]["content"])
 
-
-    def test_trim_history_preserves_state_summary_and_handles_corrupt_json(self) -> None:
+    def test_trim_history_preserves_state_summary_and_handles_corrupt_json(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             state_dir = root / ".local_agent"
@@ -433,7 +467,6 @@ class AgentLoopTests(unittest.TestCase):
             fallback = trim_history(msgs, workspace_root=root)
             self.assertEqual(fallback[0]["content"], "sys")
 
-
     def test_trim_history_40_rounds_respects_char_budget(self) -> None:
         from local_agent import agent as agent_mod
 
@@ -449,7 +482,6 @@ class AgentLoopTests(unittest.TestCase):
         total_chars = sum(len(str(m.get("content", ""))) for m in trimmed)
         self.assertLessEqual(total_chars, 6200)
         self.assertEqual(msgs[3]["content"], original_first_tool)
-
 
     def test_trim_history_max_total_chars_keeps_state_summary(self) -> None:
         from local_agent import agent as agent_mod
@@ -547,24 +579,23 @@ class AgentLoopTests(unittest.TestCase):
                     self.subTest(field=field, malformed=malformed),
                     tempfile.TemporaryDirectory() as tmp,
                 ):
-                        root = Path(tmp)
-                        state_dir = root / ".local_agent"
-                        state_dir.mkdir()
-                        state_file = state_dir / "state.json"
+                    root = Path(tmp)
+                    state_dir = root / ".local_agent"
+                    state_dir.mkdir()
+                    state_file = state_dir / "state.json"
 
-                        data = {"files": [], "done": []}
-                        data[field] = malformed
-                        state_file.write_text(json.dumps(data), encoding="utf-8")
+                    data = {"files": [], "done": []}
+                    data[field] = malformed
+                    state_file.write_text(json.dumps(data), encoding="utf-8")
 
-                        record_agent_state_change(
-                            root, "write_file",
-                            {"path": "recovered.txt"}, "success"
-                        )
+                    record_agent_state_change(
+                        root, "write_file", {"path": "recovered.txt"}, "success"
+                    )
 
-                        result = json.loads(state_file.read_text(encoding="utf-8"))
-                        self.assertEqual(result["files"], ["recovered.txt"])
-                        self.assertEqual(result["done"], ["write_file:recovered.txt"])
-                        self.assertFalse(list(state_dir.glob("state.*.tmp")))
+                    result = json.loads(state_file.read_text(encoding="utf-8"))
+                    self.assertEqual(result["files"], ["recovered.txt"])
+                    self.assertEqual(result["done"], ["write_file:recovered.txt"])
+                    self.assertFalse(list(state_dir.glob("state.*.tmp")))
 
     def test_agent_does_not_record_failed_or_declined_changes(self) -> None:
         from local_agent.agent import record_agent_state_change
@@ -590,7 +621,6 @@ class AgentLoopTests(unittest.TestCase):
             state_file = root / ".local_agent" / "state.json"
             self.assertFalse(state_file.exists())
 
-
     def test_agent_stops_after_max_tool_rounds(self) -> None:
         import local_agent.agent as agent_mod
 
@@ -615,22 +645,21 @@ class AgentLoopTests(unittest.TestCase):
         with (
             patch.object(agent.client, "supports_think_off", return_value=True),
             patch.object(agent.client, "chat", return_value=fake_response) as chat_mock,
-            patch.object(agent.tools, "dispatch", return_value="world\\n") as dispatch_mock,
+            patch.object(
+                agent.tools, "dispatch", return_value="world\\n"
+            ) as dispatch_mock,
             patch.object(agent_mod, "warn") as warn_mock,
         ):
             out = agent.run_turn("hello.txt 읽어줘")
 
         chat_mock.assert_called_once()
-        dispatch_mock.assert_called_once_with(
-            "read_file", {"path": "hello.txt"}
-        )
+        dispatch_mock.assert_called_once_with("read_file", {"path": "hello.txt"})
         warn_mock.assert_called_once()
         self.assertIn("최대 횟수(1회)", warn_mock.call_args.args[0])
         self.assertEqual(out, "")
         self.assertTrue(
             any(
-                message.get("role") == "tool"
-                and message.get("content") == "world\\n"
+                message.get("role") == "tool" and message.get("content") == "world\\n"
                 for message in agent.messages
             )
         )
@@ -643,7 +672,12 @@ class AgentLoopTests(unittest.TestCase):
                 "content": "",
                 "thinking": "",
                 "tool_calls": [
-                    {"function": {"name": "read_file", "arguments": {"path": "hello.txt"}}}
+                    {
+                        "function": {
+                            "name": "read_file",
+                            "arguments": {"path": "hello.txt"},
+                        }
+                    }
                 ],
                 "stats": {},
             },
@@ -652,7 +686,11 @@ class AgentLoopTests(unittest.TestCase):
                 "content": "hello.txt 파일 내용은 world 입니다.",
                 "thinking": "",
                 "tool_calls": [],
-                "stats": {"eval_count": 10, "prompt_eval_count": 20, "eval_duration": 1_000_000_000},
+                "stats": {
+                    "eval_count": 10,
+                    "prompt_eval_count": 20,
+                    "eval_duration": 1_000_000_000,
+                },
             },
         ]
         with (
@@ -706,8 +744,12 @@ class AgentLoopTests(unittest.TestCase):
         self.assertIsNone(captured["on_thinking"])
 
     def test_strip_thinking_tags(self) -> None:
-        self.assertEqual(strip_thinking_tags("<think>abc</think>\n최종 답변"), "최종 답변")
-        self.assertEqual(strip_thinking_tags("thought...\n</think>\n결과입니다"), "결과입니다")
+        self.assertEqual(
+            strip_thinking_tags("<think>abc</think>\n최종 답변"), "최종 답변"
+        )
+        self.assertEqual(
+            strip_thinking_tags("thought...\n</think>\n결과입니다"), "결과입니다"
+        )
         self.assertEqual(strip_thinking_tags("일반 응답"), "일반 응답")
 
 
@@ -792,7 +834,9 @@ class ExtendedToolsTests(unittest.TestCase):
         found = self.runner.dispatch("search_obsidian_notes", {"query": "좌심실"})
         self.assertIn("심장_해부학_요약.md", found)
 
-        blocked = self.runner.dispatch("search_obsidian_notes", {"query": "x", "folder": "../../etc"})
+        blocked = self.runner.dispatch(
+            "search_obsidian_notes", {"query": "x", "folder": "../../etc"}
+        )
         self.assertIn("접근 거부", blocked)
 
     def test_anki_tsv_fallback(self) -> None:
@@ -842,7 +886,10 @@ class ExtendedToolsTests(unittest.TestCase):
             patch(
                 "local_agent.doc_tools.subprocess.run",
                 return_value=subprocess.CompletedProcess(
-                    args=[], returncode=0, stdout="Extracted medical lecture text " * 3, stderr=""
+                    args=[],
+                    returncode=0,
+                    stdout="Extracted medical lecture text " * 3,
+                    stderr="",
                 ),
             ),
         ):
@@ -854,7 +901,9 @@ class ExtendedToolsTests(unittest.TestCase):
             self.assertIn("tesseract", img_res)
 
     def test_generate_image_missing_backend_and_mocked_http_api(self) -> None:
-        missing = self.runner.dispatch("generate_image", {"prompt": "anatomical heart diagram"})
+        missing = self.runner.dispatch(
+            "generate_image", {"prompt": "anatomical heart diagram"}
+        )
         self.assertIn("실행 중인 오프라인 이미지 생성 백엔드가 없습니다", missing)
 
         fake_png = base64.b64encode(b"\x89PNG\r\n\x1a\nfake").decode("ascii")
@@ -867,7 +916,9 @@ class ExtendedToolsTests(unittest.TestCase):
             patch.dict(os.environ, {"LOCAL_AGENT_MEDIA_DIR": str(media_dir)}),
             patch("local_agent.image_tools._probe_http_api", return_value=True),
             patch("local_agent.image_tools._unload_ollama_model") as mock_unload,
-            patch("local_agent.image_tools.urllib.request.urlopen", return_value=mock_resp),
+            patch(
+                "local_agent.image_tools.urllib.request.urlopen", return_value=mock_resp
+            ),
         ):
             res = self.runner.dispatch(
                 "generate_image",
@@ -883,7 +934,9 @@ class ExtendedToolsTests(unittest.TestCase):
         mock_resp = MagicMock()
         mock_resp.__enter__.return_value = mock_resp
         mock_resp.status = 200
-        with patch("local_agent.image_tools.urllib.request.urlopen", return_value=mock_resp) as mock_open:
+        with patch(
+            "local_agent.image_tools.urllib.request.urlopen", return_value=mock_resp
+        ) as mock_open:
             self.assertTrue(_probe_http_api("http://127.0.0.1:7860"))
             called_url = mock_open.call_args[0][0].full_url
             self.assertTrue(called_url.endswith("/sdapi/v1/options"))

@@ -16,7 +16,9 @@ class OllamaError(RuntimeError):
 class OllamaClient:
     """Lightweight client for Ollama /api/chat and /api/tags."""
 
-    def __init__(self, base_url: str = "http://127.0.0.1:11434", timeout: int = 300) -> None:
+    def __init__(
+        self, base_url: str = "http://127.0.0.1:11434", timeout: int = 300
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self._think_off_cache: dict[str, bool] = {}

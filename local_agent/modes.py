@@ -40,11 +40,14 @@ _MODE_INSTRUCTIONS: dict[str, str] = {
 def normalize_mode(mode: str) -> str:
     cleaned = mode.strip().lower()
     if cleaned not in VALID_MODES:
-        raise ValueError(f"지원하지 않는 모드입니다: '{mode}' (가능: {', '.join(VALID_MODES)})")
+        raise ValueError(
+            f"지원하지 않는 모드입니다: '{mode}' (가능: {', '.join(VALID_MODES)})"
+        )
     return cleaned
 
 
 IDENTITY_GUARD = "정체성 규칙: 당신은 로컬 Ollama 환경에서 동작하는 local-agent입니다. 외부 상용 모델 이름을 자칭하지 말고, 도구 결과와 실제 파일만 사실로 답하세요."
+
 
 def build_system_prompt(
     workspace_root: Path,

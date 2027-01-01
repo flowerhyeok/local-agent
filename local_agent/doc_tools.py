@@ -9,7 +9,18 @@ from collections.abc import Callable
 from pathlib import Path
 
 APPLE_VISION_OCR_DEFAULT = "/Users/kanghyeok/.local/bin/apple-vision-ocr"
-IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".heic", ".heif", ".tif", ".tiff", ".bmp", ".gif"}
+IMAGE_SUFFIXES = {
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".heic",
+    ".heif",
+    ".tif",
+    ".tiff",
+    ".bmp",
+    ".gif",
+}
 MAX_PDF_PAGES_PER_CALL = 10
 MAX_DOC_CHARS = 8000
 
@@ -70,7 +81,9 @@ def _clip_doc_text(text: str, max_chars: int = MAX_DOC_CHARS) -> str:
     )
 
 
-def _read_pdf_with_pdftotext(pdf_path: Path, start_page: int, end_page: int) -> str | None:
+def _read_pdf_with_pdftotext(
+    pdf_path: Path, start_page: int, end_page: int
+) -> str | None:
     pdftotext = shutil.which("pdftotext")
     if not pdftotext:
         return None
@@ -86,7 +99,9 @@ def _read_pdf_with_pdftotext(pdf_path: Path, start_page: int, end_page: int) -> 
     return proc.stdout
 
 
-def _ocr_pdf_with_vision(pdf_path: Path, start_page: int, end_page: int, lang: str) -> str:
+def _ocr_pdf_with_vision(
+    pdf_path: Path, start_page: int, end_page: int, lang: str
+) -> str:
     vision_bin = _find_apple_vision_ocr()
     if not vision_bin:
         return "Error: PDF has no selectable text and apple-vision-ocr was not found."
@@ -107,7 +122,9 @@ def _ocr_pdf_with_vision(pdf_path: Path, start_page: int, end_page: int, lang: s
             "--render-scale",
             "1.5",
         ]
-        proc = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=180)
+        proc = subprocess.run(
+            cmd, check=False, capture_output=True, text=True, timeout=180
+        )
         if proc.returncode != 0 or not out_txt.is_file():
             detail = (proc.stderr or proc.stdout).strip()
             return f"Error: apple-vision-ocr failed (exit {proc.returncode}): {detail}"
@@ -129,7 +146,15 @@ def _ocr_image_with_tesseract(img_path: Path, lang: str) -> str:
                 tmp_dir_obj = tempfile.TemporaryDirectory(prefix="la_img_")
                 converted = Path(tmp_dir_obj.name) / "converted.png"
                 conv = subprocess.run(
-                    [sips, "-s", "format", "png", str(img_path), "--out", str(converted)],
+                    [
+                        sips,
+                        "-s",
+                        "format",
+                        "png",
+                        str(img_path),
+                        "--out",
+                        str(converted),
+                    ],
                     check=False,
                     capture_output=True,
                     text=True,
@@ -186,8 +211,12 @@ def read_document_file(
                 return text
 
         if not text.strip():
-            return f"Document: {rel} (pages {start}-{end}, {method}) — no text detected."
-        return f"Document: {rel} (pages {start}-{end}, {method})\n{_clip_doc_text(text)}"
+            return (
+                f"Document: {rel} (pages {start}-{end}, {method}) — no text detected."
+            )
+        return (
+            f"Document: {rel} (pages {start}-{end}, {method})\n{_clip_doc_text(text)}"
+        )
 
     if suffix in IMAGE_SUFFIXES:
         text = _ocr_image_with_tesseract(target, lang)

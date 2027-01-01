@@ -22,7 +22,21 @@ class _ReadableTextParser(HTMLParser):
     """Extract title and visible text while skipping script/style/noscript blocks."""
 
     _SKIP_TAGS: ClassVar[set[str]] = {"script", "style", "noscript", "svg"}
-    _BLOCK_TAGS: ClassVar[set[str]] = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section", "article"}
+    _BLOCK_TAGS: ClassVar[set[str]] = {
+        "p",
+        "div",
+        "br",
+        "li",
+        "tr",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "section",
+        "article",
+    }
 
     def __init__(self) -> None:
         super().__init__()
@@ -94,11 +108,15 @@ def parse_ddg_html_results(raw_html: str, max_results: int = 5) -> list[dict[str
         if not m_link:
             continue
         url = _unwrap_ddg_url(html.unescape(m_link.group(1)))
-        title = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", m_link.group(2))).split())
+        title = " ".join(
+            html.unescape(re.sub(r"<[^>]+>", " ", m_link.group(2))).split()
+        )
         m_snip = snippet_re.search(block)
         snippet = ""
         if m_snip:
-            snippet = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", m_snip.group(1))).split())
+            snippet = " ".join(
+                html.unescape(re.sub(r"<[^>]+>", " ", m_snip.group(1))).split()
+            )
         results.append({"title": title, "url": url, "snippet": snippet})
         if len(results) >= max_results:
             break
@@ -112,7 +130,9 @@ def fetch_url_text(url: str, max_chars: int = MAX_WEB_CHARS) -> str:
         return "Error: URL must start with http:// or https://."
 
     limit = max(500, min(int(max_chars), MAX_WEB_CHARS_HARD))
-    req = urllib.request.Request(url.strip(), headers={"User-Agent": USER_AGENT}, method="GET")
+    req = urllib.request.Request(
+        url.strip(), headers={"User-Agent": USER_AGENT}, method="GET"
+    )
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
             content_type = resp.headers.get("Content-Type", "")
@@ -162,5 +182,7 @@ def search_web_ddg(query: str, max_results: int = 5) -> str:
 
     lines: list[str] = [f"Search results for: {cleaned}"]
     for idx, item in enumerate(items, start=1):
-        lines.append(f"{idx}. {item['title']}\n   URL: {item['url']}\n   {item['snippet']}")
+        lines.append(
+            f"{idx}. {item['title']}\n   URL: {item['url']}\n   {item['snippet']}"
+        )
     return "\n".join(lines)
