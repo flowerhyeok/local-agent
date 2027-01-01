@@ -54,6 +54,52 @@ class OfflineSearchTests(unittest.TestCase):
         decision = evaluate_evidence(evidences, require_locator=True)
         self.assertEqual(decision.status, "allow")
 
+    def test_vault_index_path_isolation_and_tool_runner_search(self) -> None:
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from local_agent.config import AgentConfig
+        from local_agent.offline_search import index_db_path_for_vault
+        from local_agent.tools import ToolRunner
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vault_a = root / "vault_a"
+            vault_b = root / "vault_b"
+            (vault_a / "01_Courses").mkdir(parents=True)
+            (vault_b / "01_Courses").mkdir(parents=True)
+
+            (vault_a / "01_Courses" / "cardio.md").write_text(
+                "# 심부전\n\n베타차단제와 이뇨제 요법.",
+                encoding="utf-8",
+            )
+            (vault_b / "01_Courses" / "neuro.md").write_text(
+                "# 뇌졸중\n\n혈전용해제 적응증.",
+                encoding="utf-8",
+            )
+
+            cache_root = root / "cache"
+            path_a1 = index_db_path_for_vault(vault_a, base_dir=cache_root)
+            path_a2 = index_db_path_for_vault(vault_a, base_dir=cache_root)
+            path_b = index_db_path_for_vault(vault_b, base_dir=cache_root)
+            self.assertEqual(path_a1, path_a2)
+            self.assertNotEqual(path_a1, path_b)
+
+            cfg = AgentConfig()
+            cfg.obsidian_vault = vault_a
+            runner = ToolRunner(root, config=cfg)
+
+            fake_home = root / "home"
+            with mock.patch.dict(os.environ, {"HOME": str(fake_home)}, clear=False):
+                out = runner.search_obsidian_notes("이뇨제", folder="01_Courses")
+                self.assertIn("[FTS5]", out)
+                self.assertIn("01_Courses/cardio.md", out)
+
+                filtered_out = runner.search_obsidian_notes("이뇨제", folder="99_Other")
+                self.assertNotIn("[FTS5]", filtered_out)
+
 
 if __name__ == "__main__":
     unittest.main()
