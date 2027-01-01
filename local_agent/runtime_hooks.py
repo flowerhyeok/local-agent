@@ -6,9 +6,13 @@ from pathlib import Path
 
 from local_agent.context_compactor import build_compaction_note
 from local_agent.knowledge_guard import (
+    EvidenceRef,
     Flashcard,
     deduplicate_flashcards,
+    evaluate_evidence,
+    format_guard_reasons,
     plan_obsidian_note,
+    should_block_decision,
 )
 from local_agent.telemetry import SessionTelemetry, Timer
 
@@ -90,11 +94,23 @@ def prepare_obsidian_write(
     body: str,
     *,
     related_notes: list[str] | None = None,
+    evidences: list[EvidenceRef] | None = None,
+    strict: bool = False,
+    require_locator: bool = True,
 ) -> PreparedObsidianWrite:
     """Build final note payload using duplicate detection and wikilinks."""
     plan = plan_obsidian_note(
         vault_dir, relative_path, body, related_notes=related_notes
     )
+    if evidences is not None:
+        decision = evaluate_evidence(evidences, require_locator=require_locator)
+        if should_block_decision(decision, strict=strict):
+            return PreparedObsidianWrite(
+                action="skip",
+                target_path=plan.target_path,
+                content="",
+                reason=f"blocked_by_knowledge_guard:{format_guard_reasons(decision)}",
+            )
     links_line = ""
     if plan.backlinks:
         links_line = "\n\n관련 노트: " + ", ".join(plan.backlinks)
@@ -120,8 +136,15 @@ def prepare_anki_batch(
     existing_keys: set[tuple[str, str]] | None = None,
     course: str | None = None,
     mode: str = "default",
+    evidences: list[EvidenceRef] | None = None,
+    strict: bool = False,
+    require_locator: bool = True,
 ) -> tuple[list[Flashcard], int]:
     """Deduplicate and normalize flashcard batch before export."""
+    if evidences is not None:
+        decision = evaluate_evidence(evidences, require_locator=require_locator)
+        if should_block_decision(decision, strict=strict):
+            return [], len(cards)
     return deduplicate_flashcards(
         cards,
         existing_keys=existing_keys,

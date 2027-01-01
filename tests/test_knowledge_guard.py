@@ -122,6 +122,27 @@ class KnowledgeGuardTests(unittest.TestCase):
         self.assertEqual(no_locator_required.reasons, ["missing_evidence_excerpt"])
         self.assertEqual(no_locator_required.normalized_tags, ["cardio"])
 
+    def test_should_block_decision_and_format_reasons(self) -> None:
+        from local_agent.knowledge_guard import (
+            GuardDecision,
+            format_guard_reasons,
+            should_block_decision,
+        )
+
+        blocked = GuardDecision(status="block", reasons=["missing_evidence_source"])
+        warned = GuardDecision(status="warn", reasons=["missing_evidence_excerpt"])
+        allowed = GuardDecision(status="allow", reasons=[])
+
+        self.assertTrue(should_block_decision(blocked, strict=False))
+        self.assertTrue(should_block_decision(blocked, strict=True))
+        self.assertFalse(should_block_decision(warned, strict=False))
+        self.assertTrue(should_block_decision(warned, strict=True))
+        self.assertFalse(should_block_decision(allowed, strict=False))
+        self.assertFalse(should_block_decision(allowed, strict=True))
+
+        self.assertEqual(format_guard_reasons(blocked), "missing_evidence_source")
+        self.assertEqual(format_guard_reasons(allowed), "none")
+
 
 if __name__ == "__main__":
     unittest.main()

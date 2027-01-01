@@ -66,6 +66,54 @@ class RuntimeHooksTests(unittest.TestCase):
         self.assertEqual(classify_error_code("BLOCKED by policy"), "BLOCKED")
         self.assertEqual(classify_error_code("JSON decode error"), "PARSE_ERROR")
 
+    def test_prepare_hooks_knowledge_guard_enforcement(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        from local_agent.knowledge_guard import EvidenceRef
+        from local_agent.runtime_hooks import prepare_anki_batch, prepare_obsidian_write
+
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp)
+            blocked_ev = [EvidenceRef(source="", locator="", excerpt="")]
+            warn_ev = [EvidenceRef(source="textbook.pdf", locator="", excerpt="")]
+            ok_ev = [EvidenceRef(source="textbook.pdf", locator="p.12", excerpt="Key quote")]
+
+            obs_blocked = prepare_obsidian_write(
+                vault,
+                "notes/card.md",
+                "body",
+                evidences=blocked_ev,
+            )
+            self.assertEqual(obs_blocked.action, "skip")
+            self.assertTrue(obs_blocked.reason.startswith("blocked_by_knowledge_guard:"))
+
+            obs_warn_default = prepare_obsidian_write(
+                vault,
+                "notes/card.md",
+                "body",
+                evidences=warn_ev,
+                strict=False,
+            )
+            self.assertEqual(obs_warn_default.action, "create")
+
+            obs_warn_strict = prepare_obsidian_write(
+                vault,
+                "notes/card.md",
+                "body",
+                evidences=warn_ev,
+                strict=True,
+            )
+            self.assertEqual(obs_warn_strict.action, "skip")
+
+            cards = [{"front": "Q1", "back": "A1"}]
+            anki_blocked, skipped = prepare_anki_batch(cards, evidences=blocked_ev)
+            self.assertEqual(anki_blocked, [])
+            self.assertEqual(skipped, 1)
+
+            anki_ok, _ = prepare_anki_batch(cards, evidences=ok_ev, strict=True)
+            self.assertEqual(len(anki_ok), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

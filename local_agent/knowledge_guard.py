@@ -182,3 +182,15 @@ def evaluate_evidence(
         reasons=reasons,
         normalized_tags=cleaned_tags,
     )
+def should_block_decision(decision: GuardDecision, *, strict: bool = False) -> bool:
+    if decision.status == "block":
+        return True
+    if strict and decision.status == "warn":
+        return True
+    return False
+
+
+def format_guard_reasons(decision: GuardDecision) -> str:
+    if not decision.reasons:
+        return "none"
+    return ", ".join(decision.reasons)
