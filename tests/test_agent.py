@@ -118,6 +118,29 @@ class AgentLoopTests(unittest.TestCase):
         self.assertLessEqual(len(trimmed), 11)
         self.assertIn("compacted", trimmed[2]["content"])
 
+
+    def test_trim_history_preserves_state_summary_and_handles_corrupt_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state_dir = root / ".local_agent"
+            state_dir.mkdir(parents=True)
+            (state_dir / "state.json").write_text(
+                json.dumps({"files": ["local_agent/agent.py", "local_agent/tools.py"]}),
+                encoding="utf-8",
+            )
+            msgs = [
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": "u1"},
+                {"role": "assistant", "content": "a1"},
+            ]
+            trimmed = trim_history(msgs, workspace_root=root)
+            self.assertIn("[상태 요약 · 최근 수정 파일]", trimmed[0]["content"])
+            self.assertIn("local_agent/agent.py", trimmed[0]["content"])
+
+            (state_dir / "state.json").write_text("{broken-json", encoding="utf-8")
+            fallback = trim_history(msgs, workspace_root=root)
+            self.assertEqual(fallback[0]["content"], "sys")
+
     def test_agent_executes_tool_call_then_answers(self) -> None:
         agent = CodingAgent(workspace_root=self.root, auto_approve=True)
         fake_responses = [
